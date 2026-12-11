@@ -27,7 +27,6 @@ HOST_ID = os.getenv("RENDER_INSTANCE_ID") or None  # the same on every process s
 INSTANCE_ID = f"{HOST_ID or 'local'}-{uuid.uuid4().hex[:8]}"
 
 COOLDOWN_ID = "discord_login_cooldown"
-ATTEMPT_ID = "discord_login_attempt"
 CLEARED_ID = "discord_login_cooldown_cleared"
 CLEAR_MIN_GAP = 1800.0   # a left-on CLEAR_SAVED_COOLDOWN switch clears at most once per 30 minutes
 LEASE_ID = "bot_instance_lease"
@@ -126,13 +125,6 @@ class Cooldown:
     async def save(self, until: float):
         await self.runtime.update_one({"_id": COOLDOWN_ID}, {"$max": {"until": until}}, upsert=True)
 
-    async def last_attempt(self) -> float:
-        record = await self.runtime.find_one({"_id": ATTEMPT_ID})
-        return float((record or {}).get("at", 0))
-
-    async def record_attempt(self):
-        await self.runtime.update_one({"_id": ATTEMPT_ID}, {"$set": {"at": self.clock()}}, upsert=True)
-
     async def clear_once(self, min_gap: float = CLEAR_MIN_GAP) -> bool:
         """Delete the saved cooldown (owner's explicit switch). Refuses if it was already cleared a moment
         ago, so a left-on switch can't wipe a fresh 429 that was saved right after the last login."""
@@ -156,31 +148,25 @@ class Lease:
         self.clock = clock
         self.host = host  # container id; a lease left by an earlier process in the same container is dead
 
-    async def try_acquire(self) -> bool:
-        now = self.clock()
-        free = [{"until": {"$lt": now}}, {"owner": self.owner}]
-        if self.host:
-            # A process that ran in this same container before us (hibernate/wake, crash restart) can no longer
-            # be alive, so its unexpired lease must not block us for the whole ttl.
-            free.append({"host": self.host})
-        try:
-            await self.runtime.update_one(
-                {"_id": LEASE_ID, "$or": free},
-                {"$set": {"owner": self.owner, "host": self.host, "until": now + self.ttl}},
-                upsert=True,
-            )
-            return True
-        except DuplicateKeyError:
-            return False  # the document exists and somebody else holds an unexpired lease
+    async def take_over(self):
+        """Take the lease no matter who holds it. The old holder notices at its next renewal (a few seconds),
+        closes its Discord client and stays idle, so the newest instance always wins."""
+        await self.runtime.update_one(
+            {"_id": LEASE_ID},
+            {"$set": {"owner": self.owner, "host": self.host, "until": self.clock() + self.ttl}},
+            upsert=True,
+        )
 
     async def holder(self) -> str:
         """Who holds the lease and for how long, for the log. Never raises."""
         try:
             record = await self.runtime.find_one({"_id": LEASE_ID}) or {}
             left = float(record.get("until", 0)) - self.clock()
-            return f"{record.get('owner')} (expires in {max(0.0, left):.0f}s)"
+            if not record.get("owner") or left <= 0:
+                return ""  # nobody holds it
+            return f"{record['owner']} (expires in {left:.0f}s)"
         except Exception:
-            return "unknown"
+            return ""
 
     async def renew(self) -> bool:
         result = await self.runtime.update_one(
@@ -202,14 +188,13 @@ class Supervisor:
 
     def __init__(self, bot, token: str, runtime, log: logging.Logger, after_ready=None, *,
                  lease_ttl: float = 30.0, lease_poll: float = 5.0, margin: float = 5.0, clear_cooldown: bool = False,
-                 min_gap: float = 0.0, on_stop=None, clock=time.time):
+                 on_stop=None, clock=time.time):
         self.bot, self.token, self.log, self.after_ready, self.clock = bot, token, log, after_ready, clock
         self.on_stop = on_stop  # async callback: this process stopped serving on purpose (runs before the lease is released)
         self.cooldown = Cooldown(runtime, clock)
         self.lease = Lease(runtime, ttl=lease_ttl, clock=clock)
         self.lease_poll = lease_poll
         self.margin = margin  # added to Discord's Retry-After; never subtracted
-        self.min_gap = min_gap  # least seconds between two login attempts, even across restarts
         self.clear_cooldown = clear_cooldown  # delete the saved cooldown once at startup (CLEAR_SAVED_COOLDOWN)
         self.shutdown = asyncio.Event()
         self.lost = asyncio.Event()
@@ -251,16 +236,15 @@ class Supervisor:
     # -- lease -------------------------------------------------------------------------
 
     async def _acquire(self) -> bool:
-        announced = False
+        """Always take the lease: a new instance replaces the old one instead of waiting for it."""
         while not self.shutdown.is_set():
             try:
-                if await self.lease.try_acquire():
-                    self.lost.clear()
-                    return True
-                if not announced:
-                    self.log.info("Another instance owns the bot lease; waiting (instance=%s, holder=%s)",
-                                  INSTANCE_ID, await self.lease.holder())
-                    announced = True
+                previous = await self.lease.holder()
+                await self.lease.take_over()
+                self.lost.clear()
+                if previous and not previous.startswith(self.lease.owner):
+                    self.log.info("Took over the bot lease from %s (instance=%s); the old instance will close", previous, INSTANCE_ID)
+                return True
             except Exception as exc:
                 self.log.warning("Cannot reach MongoDB for the lease (%s); not logging in", type(exc).__name__)
             self.state = "waiting for instance lease"
@@ -269,7 +253,7 @@ class Supervisor:
 
     async def _keep(self):
         last_ok = self.clock()
-        interval = max(0.05, self.lease.ttl / 3)
+        interval = max(0.05, self.lease.ttl / 6)  # a replaced instance finds out within a few seconds
         while not self.shutdown.is_set():
             await asyncio.sleep(interval)
             try:
@@ -296,8 +280,6 @@ class Supervisor:
         while not self._stopping():
             try:
                 until = await self.cooldown.until()
-                if self.min_gap > 0:  # also keep a minimum gap since the last login attempt
-                    until = max(until, await self.cooldown.last_attempt() + self.min_gap)
             except Exception as exc:
                 self.log.warning("Cooldown storage unavailable (%s); login paused", type(exc).__name__)
                 self.state = "paused: cooldown storage unavailable"
@@ -379,8 +361,6 @@ class Supervisor:
                 return
             self.connected_at = 0.0
             try:
-                if self.min_gap > 0:
-                    await self.cooldown.record_attempt()  # counted before the request, so a crash can't skip it
                 await self._session()
                 if self._stopping():
                     return
@@ -446,9 +426,14 @@ class Supervisor:
             if self.shutdown.is_set():
                 return
             if self.lost.is_set():
-                self.lost.clear()
+                # Another instance took over. Stay idle (web server up, no Discord) until this process is stopped;
+                # re-acquiring would start a tug-of-war between the two instances.
+                self.state = "stopped: another instance took over"
+                self.log.warning("Another instance took over the bot lease; this instance stays idle until it is stopped")
                 self._wake.clear()
-                self.bot.clear()  # re-open the client; loop back to re-acquire the lease
+                while not self.shutdown.is_set():
+                    await self._nap(3600)
+                return
 
 
 # --- Request pacing ---------------------------------------------------------------------

@@ -900,11 +900,10 @@ async def main():
     try:
         await prepare_database()  # 2. MongoDB
         clear = (os.getenv("CLEAR_SAVED_COOLDOWN") or "").strip().lower() in ("1", "true", "yes", "on")
-        min_gap = env_number("LOGIN_MIN_GAP_SECONDS", 600.0, float, 0)  # least time between two logins, across restarts
         install_pacer(bot.http, env_number("DISCORD_MIN_REQUEST_INTERVAL", 0.25, float, 0))  # at most ~4 REST requests/s
         supervisor = Supervisor(
             bot, os.environ["DISCORD_TOKEN"], db.runtime, log, after_ready=after_ready, clear_cooldown=clear,
-            min_gap=min_gap, on_stop=guard.mark_clean,
+            on_stop=guard.mark_clean,
         )
         loop = asyncio.get_running_loop()
         loop.set_exception_handler(guard.loop_handler)  # errors nobody caught become crash reports, not silence
