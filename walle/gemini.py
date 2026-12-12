@@ -47,6 +47,7 @@ class GeminiVoice:
         self._day = ""
         self._calls_today = 0
         self._tts_model: str | None = None  # the text-to-speech model that last worked
+        self._tts_client = None  # text to speech needs the v1beta API; the SDK's default (v1) rejects speechConfig
 
     @property
     def model(self) -> str:
@@ -85,7 +86,14 @@ class GeminiVoice:
         """The client is closed whenever the Discord client restarts; build a fresh one on next use."""
         if self._closed:
             self.client = genai.Client(api_key=self._api_key)
+            self._tts_client = None
             self._closed = False
+
+    def _speech_client(self):
+        self._ensure_client()
+        if self._tts_client is None:
+            self._tts_client = genai.Client(api_key=self._api_key, http_options=types.HttpOptions(api_version="v1beta"))
+        return self._tts_client
 
     async def _ask(self, model: str, contents, max_tokens: int, temperature: float, tools=None):
         self._ensure_client()
@@ -154,9 +162,8 @@ class GeminiVoice:
             return None
 
     async def _speak_with(self, model: str, text: str, voice: str) -> tuple[bytes, int] | None:
-        self._ensure_client()
         response = await asyncio.wait_for(
-            self.client.aio.models.generate_content(
+            self._speech_client().aio.models.generate_content(
                 model=model,
                 contents=text,
                 config=types.GenerateContentConfig(
@@ -180,7 +187,7 @@ class GeminiVoice:
         """Ask Gemini which models can do text to speech (names containing "tts"), newest first."""
         try:
             found = []
-            async for model in await self.client.aio.models.list():
+            async for model in await self._speech_client().aio.models.list():
                 name = (model.name or "").removeprefix("models/")
                 if "tts" in name.lower() and name not in tried:
                     found.append(name)
@@ -232,10 +239,13 @@ class GeminiVoice:
 
     async def aclose(self):
         self._closed = True
-        try:
-            await self.client.aio.aclose()
-        except Exception:
-            pass
+        for client in (self.client, self._tts_client):
+            try:
+                if client is not None:
+                    await client.aio.aclose()
+            except Exception:
+                pass
+        self._tts_client = None
 
 
 # Robot noises / sound effects are never wanted: strip *asterisk actions* and onomatopoeia.
