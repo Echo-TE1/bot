@@ -166,3 +166,7 @@ The owner can ask the AI to manage a server in plain language ("mute alice for a
 - **Never touched:** the two allowed users, the bot itself and the server owner. Channel deletion also refuses the home channel, the voice channel and the server's rules / updates / system channels.
 - **Permissions:** the bot needs Kick Members, Ban Members, Moderate Members, Manage Channels and Mute Members, and its role must sit above the members it acts on. Without them the AI reports that it lacks permission.
 - Names are matched against the server's members; if several match, the AI asks for the exact name or ID. Each action is recorded in the server's audit log with the owner's name.
+
+### Talking in voice
+
+Typing works as the other half of the conversation: while the owner is in the voice channel, every reply R2-B0 gives (in DMs, the home channel or the voice channel's own text chat) is also spoken aloud. The voice channel's text chat counts as a private chat: type there and R2-B0 answers in text and voice. Replies are short and cleaned up for speech (no links, emoji or markdown); at most two lines wait to be spoken, extra ones are dropped. R2-B0 cannot hear voice yet: Discord now end-to-end encrypts voice (DAVE) and the receive extension for discord.py does not decrypt that, and decoding incoming audio needs a system Opus library that Render does not provide.

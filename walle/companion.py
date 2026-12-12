@@ -153,7 +153,8 @@ class WallE:
         async def on_message(message: discord.Message):
             if message.author.bot or message.author.id != self.owner_id:
                 return  # only the owner can talk to R2-B0
-            if message.guild is None or self.is_home(message.channel.id) or self._is_addressed_in_server(message):
+            if (message.guild is None or self.is_home(message.channel.id) or self._is_addressed_in_server(message)
+                    or self.voice_presence.is_voice_chat(message.channel.id)):
                 await self._safely(self.on_owner_message(message))
 
     async def start(self):
@@ -431,11 +432,15 @@ class WallE:
             return
         cancelled = self._cancel_typing()  # before any await, so a late typing reaction can't slip out
         in_dm = message.guild is None
-        plain = in_dm or self.is_home(message.channel.id)  # no threaded reply needed in a 1:1 space
+        in_voice_chat = self.voice_presence.is_voice_chat(message.channel.id)
+        plain = in_dm or self.is_home(message.channel.id) or in_voice_chat  # no threaded reply needed in a 1:1 space
+        spoken = in_voice_chat or self.voice_presence.owner_in_channel()  # they're with me in voice: answer out loud too
         if in_dm:
             where = "in your DMs"
         elif self.is_home(message.channel.id):
             where = "in your private chat channel in the server"
+        elif in_voice_chat:
+            where = "in the text chat of your voice channel"
         else:
             where = f"in the #{getattr(message.channel, 'name', 'server')} channel of a server"
         can_act = self.tool_handler is not None  # server actions anywhere the owner talks to R2-B0; assets only in DMs/home
@@ -452,6 +457,8 @@ class WallE:
             await self._deliver(line, message.channel, reference=None if plain else message, remember=False)
             return
         await self._deliver(line, message.channel, reference=None if plain else message)
+        if spoken:
+            self.voice_presence.say_soon(line)
 
     async def converse(self, text: str, where: str = "in your DMs", cancelled_kind: str | None = "auto", *,
                        message: discord.Message | None = None, usable_images: list | None = None,
@@ -481,6 +488,9 @@ class WallE:
                 )
             if pictures:
                 notes.append("They attached picture(s); you can see them below.")
+            if self.voice_presence.owner_in_channel():
+                notes.append("They're in your voice channel with you, and your reply will be spoken aloud: keep it short, "
+                             "natural to say, with no lists, links or emoji.")
             greeting_ok = now - s.last_greeting_at >= self.config.greeting_cooldown
             self._fold_greeting = False
             if (s.greeting_pending and greeting_ok) or cancelled_kind == "return":

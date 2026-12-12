@@ -8,6 +8,7 @@ delay; none of it can affect the bot's login or the rest of R2-B0.
 import asyncio
 import io
 import logging
+import re
 import shutil
 import time
 
@@ -39,6 +40,8 @@ class VoicePresence:
         self._next_try = 0.0
         self._last_greeting: float | None = None  # monotonic time of the last greeting
         self._last_error = ""
+        self._speak_lock = asyncio.Lock()  # one thing is said at a time
+        self._queued = 0
 
     @property
     def channel_id(self) -> int:
@@ -115,6 +118,48 @@ class VoicePresence:
             self._failures = 0
             return client
 
+    # --- speaking ----------------------------------------------------------------
+
+    def is_voice_chat(self, channel_id: int) -> bool:
+        """The voice channel's own text chat: the owner can type to R2-B0 there and hear the answer."""
+        return self.enabled and channel_id == self.channel_id
+
+    def owner_in_channel(self) -> bool:
+        channel = self.bot.get_channel(self.channel_id)
+        states = getattr(channel, "voice_states", None) or {}
+        return self.walle.owner_id in states
+
+    @staticmethod
+    def spoken_text(text: str) -> str:
+        """Strip what sounds wrong read aloud: links, markdown, emoji, mentions."""
+        text = re.sub(r"https?://\S+", " ", text)
+        text = re.sub(r"<[@#!&:][^>]*>", " ", text)
+        text = re.sub(r"[*_`~|>#]", "", text)
+        text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", "", text)
+        return re.sub(r"\s+", " ", text).strip()[:600]
+
+    async def say(self, text: str):
+        """Speak `text` in the voice channel. Never raises; drops the line if two are already waiting."""
+        text = self.spoken_text(text)
+        if not text or not self.enabled or self.walle.voice is None or self._queued >= 2:
+            return
+        self._queued += 1
+        try:
+            async with self._speak_lock:
+                client = await self.ensure_connected()
+                if client is None:
+                    return
+                speech = await self.walle.voice.speak(text, self.walle.config.tts_model, self.walle.config.tts_voice)
+                if speech is not None:
+                    await self._play(client, *speech)
+        except Exception:
+            log.warning("Could not speak", exc_info=True)
+        finally:
+            self._queued -= 1
+
+    def say_soon(self, text: str):
+        asyncio.create_task(self.say(text))
+
     # --- greeting ----------------------------------------------------------------
 
     async def on_state(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
@@ -140,19 +185,12 @@ class VoicePresence:
             walle = self.walle
             if walle.voice is None or not walle.voice.available():
                 return
-            client = await self.ensure_connected()
-            if client is None:
-                return
             line = await walle.voice.generate(walle._wrap(
                 "Your owner just joined your voice channel. Greet them out loud in one short, warm, in-character sentence "
                 "(under 25 words). It will be spoken aloud: no emojis, markdown, asterisks or sound effects."
             ), max_tokens=120)
-            if not line:
-                return
-            speech = await walle.voice.speak(line, walle.config.tts_model, walle.config.tts_voice)
-            if speech is None:
-                return
-            await self._play(client, *speech)
+            if line:
+                await self.say(line)
         except Exception:
             log.warning("Voice greeting failed", exc_info=True)
 
