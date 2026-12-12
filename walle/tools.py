@@ -56,7 +56,7 @@ def _asset_declarations(string, integer, array):
         types.FunctionDeclaration(
             name=UPLOAD,
             description=(
-                "Upload the picture(s) the owner attached to Roblox as a group asset. Use it whenever they ask to upload, "
+                "Prepare an upload of the picture(s) the owner attached to Roblox as a group asset: it posts a preview with an Upload button they must press. Use it whenever they ask to upload, "
                 "save, make or turn a picture into a decal or image. It uses the PNG/JPEG pictures attached to their latest "
                 "message, or else the ones they sent most recently. Pick sensible defaults instead of asking: Decal unless "
                 "they said image, Private unless they said open use, and a short name from what they said or from the picture."

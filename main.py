@@ -646,6 +646,36 @@ async def chat_send(message: discord.Message, title: str, text: str, color=disco
         log.warning("Could not answer in the channel (HTTP %s)", exc.status)
 
 
+async def confirm_chat_upload(message: discord.Message, pictures: list, names: list, kind: str, access: str, notes: str = "") -> dict:
+    """Show what would be uploaded with an Upload button; nothing is sent to Roblox until an allowed user presses it."""
+    async def do() -> str:
+        done, problems = [], []
+        for attachment, name in zip(pictures, names):
+            try:
+                done.append(await submit_upload(message.author.id, attachment, access, kind, name))
+            except ValueError as exc:
+                problems.append(f"{attachment.filename}: {exc}")
+            except Exception:
+                log.warning("Chat upload failed", exc_info=True)
+                problems.append(f"{attachment.filename}: the upload failed, try again later")
+        lines = []
+        if done:
+            lines.append(f"✅ **{kind}{'s' if len(done) > 1 else ''} submitted:** " + ", ".join(done))
+            lines.append(f"**Requested access:** {access} · **Status:** Processing")
+            lines.append("Updates will arrive in the log channels and by DM. The bot does not change access; set it in Creator Hub.")
+        lines += [f"⚠️ {problem}" for problem in problems]
+        return "\n".join(lines) or "❌ Nothing was uploaded."
+
+    embed = discord.Embed(
+        title=f"Upload {len(pictures)} {kind.lower()}{'s' if len(pictures) > 1 else ''}?",
+        description="\n".join(f"• {name}" for name in names) + f"\n\n**Requested access:** {access}" + (f"\n{notes}" if notes else ""),
+        color=discord.Color.orange(),
+    )
+    embed.set_image(url=pictures[0].url)
+    return await serveractions.ask(message, ALLOWED, "Ready to upload to Roblox. Press **Upload** to send it (nothing is sent until you do).",
+                                   do, embed=embed, label="Upload", style=discord.ButtonStyle.success, icon="📤")
+
+
 async def chat_upload(message: discord.Message, request: chat_actions.UploadRequest):
     images = [a for a in message.attachments if chat_actions.is_image_attachment(a.filename, a.content_type)]
     if not images:
@@ -654,29 +684,12 @@ async def chat_upload(message: discord.Message, request: chat_actions.UploadRequ
         return
     chosen = images[:chat_actions.MAX_FILES]
     names = chat_actions.numbered_names(request.name, [a.filename for a in chosen])
-    done, problems = [], []
-    async with message.channel.typing():
-        for attachment, name in zip(chosen, names):
-            try:
-                done.append(await submit_upload(message.author.id, attachment, request.access, request.kind, name))
-            except ValueError as exc:
-                problems.append(f"{attachment.filename}: {exc}")
-            except Exception:
-                log.warning("Chat upload failed", exc_info=True)
-                problems.append(f"{attachment.filename}: the upload failed, try again later")
-    lines = []
-    if done:
-        lines.append(f"**{request.kind}{'s' if len(done) > 1 else ''}:** " + ", ".join(done))
-        lines.append(f"**Requested access:** {request.access}\n**Status:** Processing")
-        lines.append("Updates will arrive in the log channels and by DM. The bot does not change access; set it in Creator Hub.")
+    notes = []
     if request.kind_guessed:
-        lines.append("You didn't say decal or image, so I made it a decal. Say \"image\" next time if you want an image.")
+        notes.append("You didn't say decal or image, so this is a decal. Say \"image\" next time if you want an image.")
     if len(images) > len(chosen):
-        lines.append(f"I only take {chat_actions.MAX_FILES} pictures at a time; the rest were skipped.")
-    lines += [f"⚠️ {problem}" for problem in problems]
-    ok = bool(done)
-    await chat_send(message, "Upload submitted" if ok else "Upload failed", "\n".join(lines),
-                    discord.Color.orange() if ok else discord.Color.red(), flavor="success" if ok else "failure")
+        notes.append(f"I only take {chat_actions.MAX_FILES} pictures at a time; the rest were skipped.")
+    await confirm_chat_upload(message, chosen, names, request.kind, request.access, "\n".join(notes))
 
 
 async def chat_show(message: discord.Message, request: chat_actions.ShowRequest):
@@ -740,21 +753,11 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
             return {"ok": False, "summary": "No PNG or JPEG picture to upload. Ask them to send one (Roblox only takes PNG or JPEG)."}
         chosen = pictures[:chat_actions.MAX_FILES]
         names = chat_actions.numbered_names(chat_actions.clean_name(args.get("name"), "") or None, [a.filename for a in chosen])
-        done, problems = [], []
-        for attachment, display in zip(chosen, names):
-            try:
-                done.append(await submit_upload(message.author.id, attachment, access, kind, display))
-            except ValueError as exc:
-                problems.append(f"{attachment.filename}: {exc}")
-            except Exception:
-                log.warning("AI upload failed", exc_info=True)
-                problems.append(f"{attachment.filename}: the upload failed, try again later")
-        summary = (f"Submitted {kind}(s) {', '.join(done)} as {access}; processing now, results come to the log channels and DMs. "
-                   "Access is set in Creator Hub, not by the bot. " if done else "")
-        if len(pictures) > len(chosen):
-            summary += f"Only {chat_actions.MAX_FILES} pictures at a time, the rest were skipped. "
-        summary += " ".join(problems)
-        return {"ok": bool(done), "uploaded": done, "problems": problems, "summary": summary.strip()}
+        notes = f"Only {chat_actions.MAX_FILES} pictures at a time, the rest were skipped." if len(pictures) > len(chosen) else ""
+        result = await confirm_chat_upload(message, chosen, names, kind, access, notes)
+        result["summary"] = (f"Nothing is uploaded yet: I posted a preview of the {kind} ({', '.join(names)}, {access}) with an Upload button. "
+                             "Tell them to press Upload to send it to Roblox.")
+        return result
     if name == "show_assets":
         query: dict = {"group_id": GROUP}
         ids = [str(i) for i in (args.get("asset_ids") or []) if str(i).isdigit()][:chat_actions.MAX_SHOWN]

@@ -170,3 +170,7 @@ The owner can ask the AI to manage a server in plain language ("mute alice for a
 ### Talking in voice
 
 Typing works as the other half of the conversation: while the owner is in the voice channel, every reply R2-B0 gives (in DMs, the home channel or the voice channel's own text chat) is also spoken aloud. The voice channel's text chat counts as a private chat: type there and R2-B0 answers in text and voice. Replies are short and cleaned up for speech (no links, emoji or markdown); at most two lines wait to be spoken, extra ones are dropped. R2-B0 cannot hear voice yet: Discord now end-to-end encrypts voice (DAVE) and the receive extension for discord.py does not decrypt that, and decoding incoming audio needs a system Opus library that Render does not provide.
+
+### Upload confirmation
+
+Uploads asked for in chat (the phrases above, or through the AI) no longer go straight to Roblox: R2-B0 replies with a preview (the picture, names, kind and requested access) and an **Upload** button. Only the two allowed users can press it, and nothing is sent until they do; the request expires after 60 seconds. The slash commands (`/image`, `/decals`) still upload immediately.

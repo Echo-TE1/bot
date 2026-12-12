@@ -91,9 +91,10 @@ def _forbidden(action: str) -> Refusal:
 class Confirm(discord.ui.View):
     """Confirm / Cancel buttons that only the allowed users can press. `action` is a coroutine function returning text."""
 
-    def __init__(self, allowed: frozenset, action):
+    def __init__(self, allowed: frozenset, action, label: str = "Confirm", style: discord.ButtonStyle = discord.ButtonStyle.danger):
         super().__init__(timeout=CONFIRM_SECONDS)
         self.allowed, self.action, self.message = allowed, action, None
+        self.confirm.label, self.confirm.style = label, style
 
     async def _guard(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id in self.allowed:
@@ -131,13 +132,18 @@ class Confirm(discord.ui.View):
                 pass
 
 
-async def _ask(message: discord.Message, allowed: frozenset, question: str, action) -> dict:
-    view = Confirm(allowed, action)
+async def ask(message: discord.Message, allowed: frozenset, question: str, action, *, embed: discord.Embed | None = None,
+              label: str = "Confirm", style: discord.ButtonStyle = discord.ButtonStyle.danger, icon: str = "⚠️") -> dict:
+    """Post `question` with a button; `action` (a coroutine function returning text) runs only when an allowed user presses it."""
+    view = Confirm(allowed, action, label, style)
     view.message = await message.channel.send(
-        f"⚠️ {question}", view=view, reference=message, mention_author=False,
+        f"{icon} {question}", embed=embed, view=view, reference=message, mention_author=False,
         allowed_mentions=discord.AllowedMentions.none(),
     )
-    return {"ok": True, "summary": "Nothing has happened yet: I posted a Confirm button and the owner has to press it. Tell them to confirm."}
+    return {"ok": True, "summary": f"Nothing has happened yet: I posted a {label} button and the owner has to press it. Tell them to press it."}
+
+
+_ask = ask
 
 
 def _display(member) -> str:
