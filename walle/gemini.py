@@ -174,6 +174,16 @@ class GeminiVoice:
             ),
         )
 
+    def _model_blocked(self, model: str) -> bool:
+        return time.monotonic() < self._blocked_until.get(f"tts:{model}", 0.0)
+
+    def _block_model(self, model: str, exc: errors.APIError):
+        """A 429 from one speech model blocks only that model, for as long as Gemini says (or an hour for a daily quota)."""
+        message = str(getattr(exc, "message", "") or exc)
+        match = re.search(r"retry in ([\d.]+)\s*s", message, re.I) or re.search(r"retryDelay\W+(\d+)", message)
+        delay = float(match.group(1)) + 2 if match else (3600 if re.search(r"per ?day", message, re.I) else 120)
+        self._blocked_until[f"tts:{model}"] = time.monotonic() + min(max(delay, 30), 3600)
+
     async def _pick_tts(self, configured: str):
         """Unless the owner named a model, use the newest fast speech model the account has instead of a guessed default."""
         if self._tts_picked or self._tts_model or configured != DEFAULT_TTS_MODEL:
@@ -196,17 +206,29 @@ class GeminiVoice:
             return
         self._calls_today += 1
         await self._pick_tts(model)
-        stream = await asyncio.wait_for(
-            self._speech_client().aio.models.generate_content_stream(
-                model=self._tts_model or model, contents=text, config=self._speech_config(voice)),
-            timeout=30,
-        )
+        use = self._tts_model or model
+        if self._model_blocked(use):
+            return
+        try:
+            stream = await asyncio.wait_for(
+                self._speech_client().aio.models.generate_content_stream(
+                    model=use, contents=text, config=self._speech_config(voice)),
+                timeout=30,
+            )
+        except errors.APIError as exc:
+            if (exc.code or 0) == 429:
+                self._block_model(use, exc)
+            raise
         iterator = stream.__aiter__()
         while True:
             try:
                 chunk = await asyncio.wait_for(iterator.__anext__(), timeout=20)
             except StopAsyncIteration:
                 return
+            except errors.APIError as exc:
+                if (exc.code or 0) == 429:
+                    self._block_model(use, exc)
+                raise
             content = chunk.candidates[0].content if chunk.candidates else None
             for part in (content.parts if content else None) or []:
                 blob = part.inline_data
@@ -258,6 +280,11 @@ class GeminiVoice:
         while candidates:
             current = candidates.pop(0)
             tried.add(current)
+            if self._model_blocked(current):
+                if not discovered:
+                    discovered = True
+                    candidates += await self._discover_tts(tried)
+                continue
             try:
                 result = await self._speak_with(current, text, voice)
                 if result is not None:
@@ -268,12 +295,14 @@ class GeminiVoice:
             except errors.APIError as exc:
                 code = exc.code or 0
                 log.warning("Gemini text-to-speech (%s) failed with HTTP %s: %s", current, code, str(exc.message or exc)[:300])
-                if code in (400, 404):
-                    if not discovered:  # this model or voice isn't usable; see what the account offers
+                if code == 429:
+                    self._block_model(current, exc)
+                if code in (400, 404, 429):
+                    if not discovered:  # this model or voice isn't usable / out of quota; see what else the account offers
                         discovered = True
                         candidates += await self._discover_tts(tried)
                     continue
-                self._blocked_until["tts"] = time.monotonic() + (300 if code == 429 else 120)
+                self._blocked_until["tts"] = time.monotonic() + 120
                 return None
             except asyncio.TimeoutError:
                 log.warning("Gemini text-to-speech (%s) did not answer within 30 seconds", current)
@@ -285,7 +314,7 @@ class GeminiVoice:
                 self._blocked_until["tts"] = time.monotonic() + 60
                 log.warning("Gemini text-to-speech (%s) failed (%s)", current, type(exc).__name__)
                 return None
-        self._blocked_until["tts"] = time.monotonic() + 300  # nothing worked; don't hammer the API
+        self._blocked_until["tts"] = time.monotonic() + 60  # nothing worked; don't hammer the API
         return None
 
     async def aclose(self):

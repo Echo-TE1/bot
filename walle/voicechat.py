@@ -187,13 +187,18 @@ class VoicePresence:
                 client = await self.ensure_connected()
                 if client is None:
                     return
-                if await self._say_streaming(client, text):
-                    return
-                speech = await self.walle.voice.speak(text, self.walle.config.tts_model, self.walle.config.tts_voice)
-                if speech is not None:
-                    pcm = speech[0]
-                    self._check_audio(len(pcm), speech[1], audioop.max(pcm[: len(pcm) // 2 * 2], 2))
-                    await self._play(client, *speech)
+                provider = self.walle.config.tts_provider
+                if provider != "edge":
+                    if await self._say_streaming(client, text, "gemini"):
+                        return
+                    speech = await self.walle.voice.speak(text, self.walle.config.tts_model, self.walle.config.tts_voice)
+                    if speech is not None:
+                        pcm = speech[0]
+                        self._check_audio(len(pcm), speech[1], audioop.max(pcm[: len(pcm) // 2 * 2], 2))
+                        await self._play(client, *speech)
+                        return
+                if provider != "gemini":  # Gemini is out of quota or failing: use the free backup voice
+                    await self._say_streaming(client, text, "edge")
         except Exception:
             log.warning("Could not speak", exc_info=True)
         finally:
@@ -207,23 +212,39 @@ class VoicePresence:
         else:
             log.info("Speaking %.1fs of audio (peak %s)", seconds, peak)
 
-    async def _say_streaming(self, client: discord.VoiceClient, text: str) -> bool:
-        """Play the speech while Gemini is still producing it. False if no audio arrived (the caller falls back)."""
+    async def _say_streaming(self, client: discord.VoiceClient, text: str, provider: str = "gemini") -> bool:
+        """Play the speech while it is still being produced. False if no audio arrived (the caller tries something else)."""
+        from . import edge
+
         pipe = _PCMPipe()
         started = time.monotonic()
-        state = {"rate": 24000, "bytes": 0, "peak": 0, "error": None, "first": None}
+        # bytes per second of audio, for sizing the pre-buffer and the length cap (Edge sends 48 kbit/s MP3)
+        state = {"rate": 24000, "bytes": 0, "peak": 0, "error": None, "first": None, "bps": 48000}
         ready = asyncio.Event()
+
+        async def chunks():
+            if provider == "edge":
+                async for data in edge.stream(text, self.walle.config.edge_voice):
+                    yield data, 0
+            else:
+                async for pcm, rate in self.walle.voice.speak_stream(text, self.walle.config.tts_model, self.walle.config.tts_voice):
+                    yield pcm, rate
 
         async def produce():
             try:
-                async for pcm, rate in self.walle.voice.speak_stream(text, self.walle.config.tts_model, self.walle.config.tts_voice):
+                async for data, rate in chunks():
                     if state["bytes"] == 0:
-                        state["rate"], state["first"] = rate, time.monotonic() - started
-                    if state["bytes"] < rate * 2 * MAX_SPOKEN_SECONDS:
-                        pipe.feed(pcm)
-                        state["bytes"] += len(pcm)
-                        state["peak"] = max(state["peak"], audioop.max(pcm[: len(pcm) // 2 * 2], 2))
-                    if state["bytes"] >= rate * 2 * PREBUFFER_SECONDS:
+                        state["first"] = time.monotonic() - started
+                        if provider == "edge":
+                            state["bps"] = 6000
+                        else:
+                            state["rate"], state["bps"] = rate, rate * 2
+                    if state["bytes"] < state["bps"] * MAX_SPOKEN_SECONDS:
+                        pipe.feed(data)
+                        state["bytes"] += len(data)
+                        if provider != "edge":
+                            state["peak"] = max(state["peak"], audioop.max(data[: len(data) // 2 * 2], 2))
+                    if state["bytes"] >= state["bps"] * PREBUFFER_SECONDS:
                         ready.set()
             except Exception as exc:
                 state["error"] = exc
@@ -239,15 +260,16 @@ class VoicePresence:
                 pass
             if state["bytes"] == 0:
                 if state["error"] is not None:
-                    log.warning("Streaming speech failed (%s); trying the non-streaming request", type(state["error"]).__name__)
+                    log.warning("%s speech failed (%s: %s)", provider.capitalize(), type(state["error"]).__name__,
+                                str(state["error"])[:160])
                 return False
             if not client.is_connected() or client.is_playing():
                 return True
-            rate = state["rate"]
+            fmt = "-f mp3" if provider == "edge" else f"-f s16le -ar {state['rate']} -ac 1"
             source = discord.FFmpegOpusAudio(
                 pipe, executable=_ffmpeg(), pipe=True, bitrate=64, options=OGG_LOW_LATENCY,
                 # no input probing or buffering: ffmpeg otherwise waits for ~1.5 s of audio before it produces anything
-                before_options=f"-f s16le -ar {rate} -ac 1 -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0",
+                before_options=f"{fmt} -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0",
             )
             loop = asyncio.get_running_loop()
             done = asyncio.Event()
@@ -259,8 +281,12 @@ class VoicePresence:
                 client.stop()
             finally:
                 self._playing = False
-            self._check_audio(state["bytes"], rate, state["peak"])
-            log.info("Speech: first audio after %.1fs", state["first"] or 0)
+            if provider == "edge":
+                log.info("Spoke %.1fs of audio with the Edge backup voice (first audio after %.1fs)",
+                         state["bytes"] / state["bps"], state["first"] or 0)
+            else:
+                self._check_audio(state["bytes"], state["rate"], state["peak"])
+                log.info("Speech: first audio after %.1fs", state["first"] or 0)
             return True
         finally:
             producer.cancel()

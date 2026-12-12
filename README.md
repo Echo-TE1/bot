@@ -178,3 +178,7 @@ Uploads asked for in chat (the phrases above, or through the AI) no longer go st
 ## Error log channel
 
 Every WARNING and ERROR line that goes to Render's log is also posted in channel `LOG_CHANNEL_ID` (default `1581291084624175164`, `0` turns it off), with the instance ID underneath. Lines are batched (one message per ~8 seconds at most), identical repeats are merged ("x3"), lines logged before login are sent once the bot is ready, and if Discord can't be reached they are kept (up to 200) and retried. Discord rate-limit warnings are left out, and sending never logs back into the channel. The bot needs View Channel and Send Messages there. The full log, including INFO lines, stays in Render.
+
+### Which voice speaks
+
+`WALLE_TTS_PROVIDER` (default `auto`) tries Gemini speech first; when Gemini refuses (for example the free-tier quota is used up, HTTP 429) or fails, it speaks with a free Microsoft Edge neural voice through the `edge-tts` package instead, so no API key or billing is needed (`WALLE_EDGE_VOICE`, default `en-US-AriaNeural`). A model that returns 429 is skipped until Gemini says it can be used again; other speech models are tried meanwhile. Set `gemini` or `edge` to force one voice. The Edge endpoint is unofficial and could change or block a host; Gemini remains the better-sounding option if you have billing enabled on your key.

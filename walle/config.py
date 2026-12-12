@@ -74,6 +74,8 @@ class WallEConfig:
     voice_greet_cooldown: float # minimum seconds between two spoken greetings
     tts_model: str              # Gemini text-to-speech model
     tts_voice: str              # Gemini prebuilt voice name
+    tts_provider: str           # "auto" (Gemini, then the free Edge voice), "gemini" or "edge"
+    edge_voice: str             # Edge neural voice used by the backup
 
     @classmethod
     def from_env(cls) -> "WallEConfig":
@@ -110,4 +112,6 @@ class WallEConfig:
             voice_greet_cooldown=_num("WALLE_VOICE_GREET_COOLDOWN_SECONDS", 600),
             tts_model=os.getenv("WALLE_TTS_MODEL", "").strip() or DEFAULT_TTS_MODEL,
             tts_voice=os.getenv("WALLE_TTS_VOICE", "").strip() or "Puck",
+            tts_provider=(os.getenv("WALLE_TTS_PROVIDER", "").strip().lower() or "auto"),
+            edge_voice=os.getenv("WALLE_EDGE_VOICE", "").strip() or "en-US-AriaNeural",
         )
