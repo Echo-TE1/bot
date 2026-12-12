@@ -78,6 +78,7 @@ class VoicePresence:
         self._next_try = 0.0
         self._last_greeting: float | None = None  # monotonic time of the last greeting
         self._last_error = ""
+        self._last_rejoin = 0.0
         self._speak_lock = asyncio.Lock()  # one thing is said at a time
         self._queued = 0
 
@@ -205,6 +206,48 @@ class VoicePresence:
             self._queued -= 1
 
     @staticmethod
+    def _dave_state(client) -> str:
+        conn = getattr(client, "_connection", None)
+        session = getattr(conn, "dave_session", None)
+        return (f"DAVE v{getattr(conn, 'dave_protocol_version', '?')}, session "
+                f"{'ready' if session is not None and getattr(session, 'ready', False) else 'NOT ready'}, "
+                f"status {getattr(session, 'status', None)}, can_encrypt={getattr(conn, 'can_encrypt', '?')}")
+
+    @staticmethod
+    async def _wait_dave(client, seconds: float = 8.0) -> bool:
+        """True once audio can be end-to-end encrypted (or the call isn't): until then Discord clients drop what we send."""
+        conn = getattr(client, "_connection", None)
+        if conn is None or not getattr(conn, "dave_protocol_version", 0):
+            return True
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if getattr(conn, "can_encrypt", False):
+                return True
+            await asyncio.sleep(0.2)
+        return bool(getattr(conn, "can_encrypt", False))
+
+    async def _encrypted(self, client: discord.VoiceClient) -> discord.VoiceClient:
+        """Make sure the voice encryption session is ready before speaking; rejoin once if it isn't."""
+        if await self._wait_dave(client):
+            log.info("Voice ready (%s)", self._dave_state(client))
+            return client
+        log.warning("Voice encryption is not ready (%s); rejoining the channel", self._dave_state(client))
+        if time.monotonic() - self._last_rejoin < 60:
+            return client
+        self._last_rejoin = time.monotonic()
+        try:
+            await client.disconnect(force=True)
+        except Exception:
+            pass
+        fresh = await self.ensure_connected()
+        if fresh is None:
+            return client
+        if not await self._wait_dave(fresh):
+            log.warning("Voice encryption is still not ready after rejoining (%s); the owner may not hear this",
+                        self._dave_state(fresh))
+        return fresh
+
+    @staticmethod
     def _check_audio(length: int, rate: int, peak: int):
         seconds = length / (rate * 2)
         if peak < 200:
@@ -263,6 +306,7 @@ class VoicePresence:
                     log.warning("%s speech failed (%s: %s)", provider.capitalize(), type(state["error"]).__name__,
                                 str(state["error"])[:160])
                 return False
+            client = await self._encrypted(client)
             if not client.is_connected() or client.is_playing():
                 return True
             fmt = "-f mp3" if provider == "edge" else f"-f s16le -ar {state['rate']} -ac 1"
@@ -332,6 +376,7 @@ class VoicePresence:
     async def _play(self, client: discord.VoiceClient, pcm: bytes, rate: int):
         if self._playing or not client.is_connected() or client.is_playing():
             return
+        client = await self._encrypted(client)
         if len(pcm) > rate * 2 * MAX_SPOKEN_SECONDS:
             pcm = pcm[: rate * 2 * MAX_SPOKEN_SECONDS]
         loop = asyncio.get_running_loop()
