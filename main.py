@@ -721,6 +721,60 @@ async def chat_actions_handler(message: discord.Message) -> bool:
 walle.action_handler = chat_actions_handler
 
 
+async def walle_tool(message: discord.Message, name: str, args: dict, images: list) -> dict:
+    """Runs a tool the AI asked for. Only reached for the owner's DMs / home-channel messages."""
+    if not await chat_allowed(message):
+        return {"ok": False, "summary": "Not allowed."}
+    if name == "upload_asset":
+        kind = args.get("kind") if args.get("kind") in ("Decal", "Image") else "Decal"
+        access = args.get("access") if args.get("access") in ("Private", "Open Use") else "Private"
+        pictures = [a for a in images if chat_actions.is_image_attachment(a.filename, a.content_type)]
+        if not pictures:
+            return {"ok": False, "summary": "No PNG or JPEG picture to upload. Ask them to send one (Roblox only takes PNG or JPEG)."}
+        chosen = pictures[:chat_actions.MAX_FILES]
+        names = chat_actions.numbered_names(chat_actions.clean_name(args.get("name"), "") or None, [a.filename for a in chosen])
+        done, problems = [], []
+        for attachment, display in zip(chosen, names):
+            try:
+                done.append(await submit_upload(message.author.id, attachment, access, kind, display))
+            except ValueError as exc:
+                problems.append(f"{attachment.filename}: {exc}")
+            except Exception:
+                log.warning("AI upload failed", exc_info=True)
+                problems.append(f"{attachment.filename}: the upload failed, try again later")
+        summary = (f"Submitted {kind}(s) {', '.join(done)} as {access}; processing now, results come to the log channels and DMs. "
+                   "Access is set in Creator Hub, not by the bot. " if done else "")
+        if len(pictures) > len(chosen):
+            summary += f"Only {chat_actions.MAX_FILES} pictures at a time, the rest were skipped. "
+        summary += " ".join(problems)
+        return {"ok": bool(done), "uploaded": done, "problems": problems, "summary": summary.strip()}
+    if name == "show_assets":
+        query: dict = {"group_id": GROUP}
+        ids = [str(i) for i in (args.get("asset_ids") or []) if str(i).isdigit()][:chat_actions.MAX_SHOWN]
+        if ids:
+            query["asset_id"] = {"$in": ids}
+        if args.get("kind") in ("Decal", "Image"):
+            query["type"] = args["kind"]
+        if args.get("name"):
+            query["name"] = {"$regex": re.escape(str(args["name"])[:80]), "$options": "i"}
+        try:
+            count = max(1, min(int(args.get("count") or chat_actions.MAX_SHOWN), chat_actions.MAX_SHOWN))
+        except (TypeError, ValueError):
+            count = chat_actions.MAX_SHOWN
+        rows = await assets.find(query).sort("_id", -1).limit(count).to_list(length=count)
+        if not rows:
+            return {"ok": False, "summary": "No matching assets found."}
+        embeds, files = cards(rows)
+        await message.channel.send(embeds=embeds, files=files, reference=message, mention_author=False,
+                                   allowed_mentions=discord.AllowedMentions.none())
+        listing = "; ".join(f"{r.get('name', '?')[:40]} (ID {r['asset_id']}, {r.get('status')})" for r in rows)
+        return {"ok": True, "summary": f"Showed {len(rows)} asset card(s) in the chat: {listing}."}
+    return {"ok": False, "summary": "Unknown tool."}
+
+
+walle.tool_handler = walle_tool
+
+
 # --- Slash commands ------------------------------------------------------------
 
 ACCESS_CHOICES = [

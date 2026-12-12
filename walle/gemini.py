@@ -4,12 +4,20 @@ import asyncio
 import logging
 import re
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from google import genai
 from google.genai import errors, types
 
 log = logging.getLogger("walle.gemini")
+
+
+@dataclass
+class ToolTurn:
+    """The model asked to run tools instead of answering. `content` must be sent back unchanged with the results."""
+    calls: list[tuple[str, dict]] = field(default_factory=list)
+    content: object = None
 
 
 
@@ -78,7 +86,7 @@ class GeminiVoice:
             self.client = genai.Client(api_key=self._api_key)
             self._closed = False
 
-    async def _ask(self, model: str, contents, max_tokens: int, temperature: float):
+    async def _ask(self, model: str, contents, max_tokens: int, temperature: float, tools=None):
         self._ensure_client()
         response = await asyncio.wait_for(
             self.client.aio.models.generate_content(
@@ -90,13 +98,21 @@ class GeminiVoice:
                     ),
                     max_output_tokens=max_tokens,
                     temperature=temperature,
+                    tools=tools or None,
+                    # The bot runs the tools itself (they need Discord and Roblox), never the SDK.
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True) if tools else None,
                 ),
             ),
-            timeout=20,
+            timeout=30 if tools else 20,
         )
+        if tools:
+            calls = response.function_calls or []
+            if calls:
+                return ToolTurn([(c.name, dict(c.args or {})) for c in calls], response.candidates[0].content)
         return clean(response.text, self.max_chars)
 
-    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0):
+    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None):
+        """A line of text, or a ToolTurn when `tools` were given and the model wants to call one. None if no tier answered."""
         # Thinking models spend output tokens on reasoning; too small a cap leaves an empty answer.
         max_tokens = max(max_tokens, 256)
         async with self._lock:
@@ -114,7 +130,7 @@ class GeminiVoice:
                 self._last_call = time.monotonic()
                 self._calls_today += 1
                 try:
-                    line = await self._ask(model, contents, max_tokens, temperature)
+                    line = await self._ask(model, contents, max_tokens, temperature, tools)
                 except errors.APIError as exc:
                     code = exc.code or 0
                     # 429 quota/rate limit and 5xx outages are temporary; 400/404 mean a bad model name.

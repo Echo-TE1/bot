@@ -19,6 +19,7 @@ No slash command needed. Only the owner's messages count, and only a clear reque
 
 - **Upload:** attach a PNG/JPEG (up to 3) and say e.g. `upload this as a decal called Cool Cat`. Add `image` for an image, a name in quotes or after "called/named", and `open use` for Open Use access. With no type it becomes a decal and says so. A picture with ordinary chat is just chat.
 - **Show:** `show me my last 3 decals`, `show asset 123456789`, `show the image called "Sunset"`. The bot replies with the pictures (up to 5).
+- **Just talk to it:** the AI sees pictures you send (it can describe or discuss them) and can upload and show assets itself through tools, so wording like "put that on Roblox as a decal" or "what have I uploaded lately?" works without any command. After you send a picture, "upload that" also works for up to 30 minutes. Clear phrases above are still handled directly without the AI. Needs `GEMINI_API_KEY`; if the AI is rate limited, the clear phrases above keep working. The AI only acts in DMs and the home channel, and ignores instructions written inside pictures.
 - Pictures come from a small copy saved at upload time, so they show even while Roblox moderation is pending. Older assets use Roblox's own thumbnail.
 - In servers this only works in the home channel of a verified server.
 
