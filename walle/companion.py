@@ -25,6 +25,7 @@ from . import lines, tools
 from .gemini import GeminiVoice, ToolTurn
 from .mood import MoodEngine
 from .state import StateStore
+from .voicechat import VoicePresence
 
 log = logging.getLogger("walle")
 
@@ -82,6 +83,7 @@ class WallE:
                 self.config.gemini_min_interval, self.config.gemini_daily_limit, self.config.max_reply_chars,
             )
         self.mood = MoodEngine(self) if self.config.enabled else None
+        self.voice_presence = VoicePresence(self)
         self.presence_tracked = False  # True once Discord has given us the owner's presence
         self._lock = asyncio.Lock()
         self._dm: discord.DMChannel | None = None
@@ -116,6 +118,8 @@ class WallE:
             base.guild_typing = True  # typing in the home channel
         if config.message_content or config.home_channel_id:
             base.message_content = True  # privileged; the home channel is read without pings
+        if config.voice_channel_id:
+            base.voice_states = True  # needed to join a voice channel and see the owner join it
         if config.presence_enabled:
             base.presences = True  # privileged
             base.members = True    # privileged; discord.py needs it for presence updates
@@ -142,6 +146,10 @@ class WallE:
                 await self._safely(self.on_owner_presence(after.status))
 
         @bot.event
+        async def on_voice_state_update(member, before, after):
+            await self._safely(self.voice_presence.on_state(member, before, after))
+
+        @bot.event
         async def on_message(message: discord.Message):
             if message.author.bot or message.author.id != self.owner_id:
                 return  # only the owner can talk to R2-B0
@@ -162,6 +170,7 @@ class WallE:
             await self._sync_presence()
         if self.mood:
             self.mood.start()
+        self.voice_presence.start()
         if self._dm is None:
             try:
                 user = self.bot.get_user(self.owner_id) or await self.bot.fetch_user(self.owner_id)
@@ -170,6 +179,7 @@ class WallE:
                 log.warning("R2-B0 could not open the owner's DM channel")
 
     async def close(self):
+        await self.voice_presence.stop()
         if self._typing_task:
             self._typing_task.cancel()
         if self.mood:

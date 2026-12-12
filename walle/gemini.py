@@ -152,6 +152,43 @@ class GeminiVoice:
             log.warning("All Gemini tiers failed")
             return None
 
+    async def speak(self, text: str, model: str, voice: str) -> tuple[bytes, int] | None:
+        """Text to speech. Returns (16-bit mono PCM, sample rate), or None. Never raises."""
+        if time.monotonic() < self._blocked_until.get("tts", 0.0):
+            return None
+        self._roll_day()
+        if self._calls_today >= self.daily_limit:
+            return None
+        self._calls_today += 1
+        try:
+            self._ensure_client()
+            response = await asyncio.wait_for(
+                self.client.aio.models.generate_content(
+                    model=model,
+                    contents=text,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["AUDIO"],
+                        speech_config=types.SpeechConfig(
+                            voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
+                        ),
+                    ),
+                ),
+                timeout=40,
+            )
+            for part in response.candidates[0].content.parts:
+                blob = part.inline_data
+                if blob and blob.data:
+                    match = re.search(r"rate=(\d+)", blob.mime_type or "")
+                    return bytes(blob.data), int(match.group(1)) if match else 24000
+            log.warning("Gemini text-to-speech (%s) returned no audio", model)
+        except errors.APIError as exc:
+            self._blocked_until["tts"] = time.monotonic() + (300 if (exc.code or 0) == 429 else 120)
+            log.warning("Gemini text-to-speech (%s) failed with HTTP %s", model, exc.code)
+        except Exception as exc:
+            self._blocked_until["tts"] = time.monotonic() + 60
+            log.warning("Gemini text-to-speech (%s) failed (%s)", model, type(exc).__name__)
+        return None
+
     async def aclose(self):
         self._closed = True
         try:

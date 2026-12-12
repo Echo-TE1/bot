@@ -153,3 +153,7 @@ Settings: `CRASH_ALERTS` (default `true`), `ALERT_MIN_GAP_SECONDS`, `ALERT_MAX_P
 - DMs that fail with 403/404 are dropped instead of retried forever.
 - Render's free plan shares outbound IPs with other apps, so a Discord IP ban can come from someone else's bot. If bans keep happening, move to a paid plan or a host with a dedicated IP.
 - Batch changes into fewer pushes: every push redeploys and logs in again.
+
+## Voice channel
+
+Set `WALLE_VOICE_CHANNEL_ID` to a voice (or stage) channel ID and R2-B0 joins it, stays there (it rejoins within about 30 seconds if disconnected or after a restart) and, when the owner joins, says a short in-character greeting out loud. The greeting is written by the AI and spoken with Gemini text-to-speech (`WALLE_TTS_MODEL`, `WALLE_TTS_VOICE`); at most one per `WALLE_VOICE_GREET_COOLDOWN_SECONDS` (default 600). The bot needs the Connect and Speak permissions in that channel. It needs `PyNaCl`, `davey` and `imageio-ffmpeg` (in `requirements.txt`; the last one ships its own ffmpeg, so nothing has to be installed on the server). It stays in the channel only while the service is awake, so keep the `/health` pinger running. If joining fails, the reason is logged and it retries with a growing delay without affecting anything else.

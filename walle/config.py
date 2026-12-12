@@ -68,6 +68,10 @@ class WallEConfig:
     mood_status: bool           # show R2-B0's mood as the bot's custom status
     mood_refresh: float         # regenerate the status text at least this often (seconds)
     mood_min_change: float      # never change the status more often than this (seconds)
+    voice_channel_id: int       # voice channel R2-B0 stays in and greets the owner in (0 = off)
+    voice_greet_cooldown: float # minimum seconds between two spoken greetings
+    tts_model: str              # Gemini text-to-speech model
+    tts_voice: str              # Gemini prebuilt voice name
 
     @classmethod
     def from_env(cls) -> "WallEConfig":
@@ -100,4 +104,8 @@ class WallEConfig:
             mood_status=_bool("WALLE_MOOD_STATUS", True),
             mood_refresh=_num("WALLE_MOOD_REFRESH_SECONDS", 7200),
             mood_min_change=_num("WALLE_MOOD_MIN_CHANGE_SECONDS", 600),
+            voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 0),
+            voice_greet_cooldown=_num("WALLE_VOICE_GREET_COOLDOWN_SECONDS", 600),
+            tts_model=os.getenv("WALLE_TTS_MODEL", "").strip() or "gemini-2.5-flash-preview-tts",
+            tts_voice=os.getenv("WALLE_TTS_VOICE", "").strip() or "Puck",
         )
