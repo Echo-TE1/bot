@@ -104,7 +104,7 @@ class WallEConfig:
             mood_status=_bool("WALLE_MOOD_STATUS", True),
             mood_refresh=_num("WALLE_MOOD_REFRESH_SECONDS", 7200),
             mood_min_change=_num("WALLE_MOOD_MIN_CHANGE_SECONDS", 600),
-            voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 0),
+            voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 1581217241834463242),
             voice_greet_cooldown=_num("WALLE_VOICE_GREET_COOLDOWN_SECONDS", 600),
             tts_model=os.getenv("WALLE_TTS_MODEL", "").strip() or "gemini-2.5-flash-preview-tts",
             tts_voice=os.getenv("WALLE_TTS_VOICE", "").strip() or "Puck",
