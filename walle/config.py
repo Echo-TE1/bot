@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import timedelta, timezone
 from pathlib import Path
 
+from .gemini import DEFAULT_TTS_MODEL
+
 DEFAULT_PERSONALITY_FILE = Path(__file__).with_name("personality.md")
 
 # The owner's timezone, hardcoded: GMT+9 (Japan, no daylight saving). A fixed offset needs no tz database.
@@ -106,6 +108,6 @@ class WallEConfig:
             mood_min_change=_num("WALLE_MOOD_MIN_CHANGE_SECONDS", 600),
             voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 1581217241834463242),
             voice_greet_cooldown=_num("WALLE_VOICE_GREET_COOLDOWN_SECONDS", 600),
-            tts_model=os.getenv("WALLE_TTS_MODEL", "").strip() or "gemini-2.5-flash-preview-tts",
+            tts_model=os.getenv("WALLE_TTS_MODEL", "").strip() or DEFAULT_TTS_MODEL,
             tts_voice=os.getenv("WALLE_TTS_VOICE", "").strip() or "Puck",
         )

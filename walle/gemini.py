@@ -13,6 +13,9 @@ from google.genai import errors, types
 log = logging.getLogger("walle.gemini")
 
 
+DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts"  # only a placeholder: unless WALLE_TTS_MODEL is set, a model the account has is chosen
+
+
 @dataclass
 class ToolTurn:
     """The model asked to run tools instead of answering. `content` must be sent back unchanged with the results."""
@@ -47,6 +50,7 @@ class GeminiVoice:
         self._day = ""
         self._calls_today = 0
         self._tts_model: str | None = None  # the text-to-speech model that last worked
+        self._tts_picked = False  # the account's text-to-speech models have been looked up once
         self._tts_client = None  # text to speech needs the v1beta API; the SDK's default (v1) rejects speechConfig
 
     @property
@@ -170,6 +174,16 @@ class GeminiVoice:
             ),
         )
 
+    async def _pick_tts(self, configured: str):
+        """Unless the owner named a model, use the newest fast speech model the account has instead of a guessed default."""
+        if self._tts_picked or self._tts_model or configured != DEFAULT_TTS_MODEL:
+            return
+        self._tts_picked = True
+        found = await self._discover_tts(set())
+        if found:
+            self._tts_model = found[0]
+            log.info("Using Gemini text-to-speech model %s (chosen from the account's models: %s)", found[0], ", ".join(found))
+
     async def speak_stream(self, text: str, model: str, voice: str):
         """Yield (PCM chunk, sample rate) as Gemini produces the audio, so playback can start before it is all ready.
 
@@ -181,6 +195,7 @@ class GeminiVoice:
         if self._calls_today >= self.daily_limit:
             return
         self._calls_today += 1
+        await self._pick_tts(model)
         stream = await asyncio.wait_for(
             self._speech_client().aio.models.generate_content_stream(
                 model=self._tts_model or model, contents=text, config=self._speech_config(voice)),
@@ -220,7 +235,7 @@ class GeminiVoice:
                 name = (model.name or "").removeprefix("models/")
                 if "tts" in name.lower() and name not in tried:
                     found.append(name)
-            return sorted(found, reverse=True)[:3]
+            return sorted(found, key=lambda n: ("flash" in n.lower(), "pro" not in n.lower(), n), reverse=True)[:3]
         except Exception as exc:
             log.warning("Could not list Gemini models to find a text-to-speech one (%s)", type(exc).__name__)
             return []
@@ -236,6 +251,7 @@ class GeminiVoice:
         if self._calls_today >= self.daily_limit:
             return None
         self._calls_today += 1
+        await self._pick_tts(model)
         tried: set[str] = set()
         candidates = [self._tts_model or model]
         discovered = False
