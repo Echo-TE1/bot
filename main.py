@@ -20,6 +20,7 @@ from pymongo import AsyncMongoClient
 
 import chat_actions
 import serveractions
+import logrelay
 import servers as server_commands
 from crashguard import CrashGuard, env_flag, env_number
 from lifecycle import INSTANCE_ID, Supervisor, install_pacer, retry_after
@@ -30,6 +31,7 @@ from walle import tools as walle_tools
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("walle.bot")
+LOG_CHANNEL_ID = int(os.getenv("LOG_CHANNEL_ID", "1581291084624175164") or 0)  # warnings and errors are copied here (0 = off)
 
 # --- Configuration -----------------------------------------------------------
 
@@ -106,6 +108,9 @@ class Bot(discord.Client):
 
 
 bot = Bot()
+log_relay = logrelay.LogRelay(bot, LOG_CHANNEL_ID, INSTANCE_ID[-8:]) if LOG_CHANNEL_ID else None
+if log_relay:
+    log_relay.install()  # lines logged before login are kept and sent once the bot is ready
 tree = bot.tree
 upload_log = UploadLog(bot, db, UPLOAD_LOG_CHANNEL, UPLOAD_LOG_DELETE_SECONDS)
 asset_log = AssetArchive(bot, ASSET_LOG_CHANNEL)
@@ -323,6 +328,8 @@ async def on_guild_join(guild):
 @bot.event
 async def on_ready():
     log.info("R2-B0 ready as %s", bot.user)
+    if log_relay:
+        log_relay.start()
     try:
         await walle.on_ready()
     except Exception:

@@ -174,3 +174,7 @@ Typing works as the other half of the conversation: while the owner is in the vo
 ### Upload confirmation
 
 Uploads asked for in chat (the phrases above, or through the AI) no longer go straight to Roblox: R2-B0 replies with a preview (the picture, names, kind and requested access) and an **Upload** button. Only the two allowed users can press it, and nothing is sent until they do; the request expires after 60 seconds. The slash commands (`/image`, `/decals`) still upload immediately.
+
+## Error log channel
+
+Every WARNING and ERROR line that goes to Render's log is also posted in channel `LOG_CHANNEL_ID` (default `1581291084624175164`, `0` turns it off), with the instance ID underneath. Lines are batched (one message per ~8 seconds at most), identical repeats are merged ("x3"), lines logged before login are sent once the bot is ready, and if Discord can't be reached they are kept (up to 200) and retried. Discord rate-limit warnings are left out, and sending never logs back into the channel. The bot needs View Channel and Send Messages there. The full log, including INFO lines, stays in Render.
