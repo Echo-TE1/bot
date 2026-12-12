@@ -46,6 +46,7 @@ class GeminiVoice:
         self._blocked_until: dict[str, float] = {}
         self._day = ""
         self._calls_today = 0
+        self._tts_model: str | None = None  # the text-to-speech model that last worked
 
     @property
     def model(self) -> str:
@@ -152,41 +153,81 @@ class GeminiVoice:
             log.warning("All Gemini tiers failed")
             return None
 
+    async def _speak_with(self, model: str, text: str, voice: str) -> tuple[bytes, int] | None:
+        self._ensure_client()
+        response = await asyncio.wait_for(
+            self.client.aio.models.generate_content(
+                model=model,
+                contents=text,
+                config=types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
+                    ),
+                ),
+            ),
+            timeout=40,
+        )
+        for part in response.candidates[0].content.parts:
+            blob = part.inline_data
+            if blob and blob.data:
+                match = re.search(r"rate=(\d+)", blob.mime_type or "")
+                return bytes(blob.data), int(match.group(1)) if match else 24000
+        log.warning("Gemini text-to-speech (%s) returned no audio", model)
+        return None
+
+    async def _discover_tts(self, tried: set[str]) -> list[str]:
+        """Ask Gemini which models can do text to speech (names containing "tts"), newest first."""
+        try:
+            found = []
+            async for model in await self.client.aio.models.list():
+                name = (model.name or "").removeprefix("models/")
+                if "tts" in name.lower() and name not in tried:
+                    found.append(name)
+            return sorted(found, reverse=True)[:3]
+        except Exception as exc:
+            log.warning("Could not list Gemini models to find a text-to-speech one (%s)", type(exc).__name__)
+            return []
+
     async def speak(self, text: str, model: str, voice: str) -> tuple[bytes, int] | None:
-        """Text to speech. Returns (16-bit mono PCM, sample rate), or None. Never raises."""
+        """Text to speech. Returns (16-bit mono PCM, sample rate), or None. Never raises.
+
+        Uses the configured model; if Gemini rejects it (400/404), looks for a text-to-speech model the account has.
+        """
         if time.monotonic() < self._blocked_until.get("tts", 0.0):
             return None
         self._roll_day()
         if self._calls_today >= self.daily_limit:
             return None
         self._calls_today += 1
-        try:
-            self._ensure_client()
-            response = await asyncio.wait_for(
-                self.client.aio.models.generate_content(
-                    model=model,
-                    contents=text,
-                    config=types.GenerateContentConfig(
-                        response_modalities=["AUDIO"],
-                        speech_config=types.SpeechConfig(
-                            voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
-                        ),
-                    ),
-                ),
-                timeout=40,
-            )
-            for part in response.candidates[0].content.parts:
-                blob = part.inline_data
-                if blob and blob.data:
-                    match = re.search(r"rate=(\d+)", blob.mime_type or "")
-                    return bytes(blob.data), int(match.group(1)) if match else 24000
-            log.warning("Gemini text-to-speech (%s) returned no audio", model)
-        except errors.APIError as exc:
-            self._blocked_until["tts"] = time.monotonic() + (300 if (exc.code or 0) == 429 else 120)
-            log.warning("Gemini text-to-speech (%s) failed with HTTP %s", model, exc.code)
-        except Exception as exc:
-            self._blocked_until["tts"] = time.monotonic() + 60
-            log.warning("Gemini text-to-speech (%s) failed (%s)", model, type(exc).__name__)
+        tried: set[str] = set()
+        candidates = [self._tts_model or model]
+        discovered = False
+        while candidates:
+            current = candidates.pop(0)
+            tried.add(current)
+            try:
+                result = await self._speak_with(current, text, voice)
+                if result is not None:
+                    if current != self._tts_model:
+                        self._tts_model = current
+                        log.info("Using Gemini text-to-speech model %s", current)
+                    return result
+            except errors.APIError as exc:
+                code = exc.code or 0
+                log.warning("Gemini text-to-speech (%s) failed with HTTP %s: %s", current, code, str(exc.message or exc)[:300])
+                if code in (400, 404):
+                    if not discovered:  # this model or voice isn't usable; see what the account offers
+                        discovered = True
+                        candidates += await self._discover_tts(tried)
+                    continue
+                self._blocked_until["tts"] = time.monotonic() + (300 if code == 429 else 120)
+                return None
+            except Exception as exc:
+                self._blocked_until["tts"] = time.monotonic() + 60
+                log.warning("Gemini text-to-speech (%s) failed (%s)", current, type(exc).__name__)
+                return None
+        self._blocked_until["tts"] = time.monotonic() + 300  # nothing worked; don't hammer the API
         return None
 
     async def aclose(self):
