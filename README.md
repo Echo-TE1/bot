@@ -148,7 +148,7 @@ Settings: `CRASH_ALERTS` (default `true`), `ALERT_MIN_GAP_SECONDS`, `ALERT_MAX_P
 - Login, the gateway and optional startup work (command sync, polling, Gemini) are separate stages: a failed command sync or a database hiccup no longer restarts the Discord login. discord.py handles normal gateway reconnects.
 - Failures are logged once with the stage, request path, status, Discord error code, `Retry-After`, scope, whether the reply was Discord JSON or Cloudflare HTML, the next attempt in UTC and JST, and the Render instance ID. Tokens and headers are never logged.
 - Upload-log cleanup treats 403 as permanent (not retried), 404 as already deleted, waits out 429, and backs off on other errors.
-- `/health` is always 200 and never touches Discord (it reports uptime and state in headers). `/ready` is 503 until the bot is connected.
+- `/health` always answers `204 No Content` with an empty body and never touches Discord, so pingers see almost no data. `/ready` is 503 (with the bot's state as text) until the bot is connected.
 - DMs that fail with 403/404 are dropped instead of retried forever.
 - Render's free plan shares outbound IPs with other apps, so a Discord IP ban can come from someone else's bot. If bans keep happening, move to a paid plan or a host with a dedicated IP.
 - Batch changes into fewer pushes: every push redeploys and logs in again.

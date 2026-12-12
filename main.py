@@ -858,8 +858,9 @@ async def health(request):
     if idle > 1200:
         # Render spins free services down after ~15 idle minutes; a long gap means this request woke it.
         log.info("Health request after %.0f s without traffic (the instance was probably asleep)", idle)
-    headers = {"Cache-Control": "no-store", "X-Uptime-Seconds": str(int(now - STARTED)), "X-Bot-State": bot_state()[:120]}
-    return web.Response(text="OK" if bot.is_ready() else "WAIT", headers=headers)
+    # 204 with no body and one tiny header, so uptime pingers (cron-job.org) never see "output too large".
+    # The bot's state is on /ready.
+    return web.Response(status=204, headers={"Cache-Control": "no-store"})
 
 
 async def readiness(request):
