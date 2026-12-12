@@ -173,7 +173,7 @@ class GeminiVoice:
                     ),
                 ),
             ),
-            timeout=40,
+            timeout=30,
         )
         for part in response.candidates[0].content.parts:
             blob = part.inline_data
@@ -230,6 +230,12 @@ class GeminiVoice:
                     continue
                 self._blocked_until["tts"] = time.monotonic() + (300 if code == 429 else 120)
                 return None
+            except asyncio.TimeoutError:
+                log.warning("Gemini text-to-speech (%s) did not answer within 30 seconds", current)
+                if not discovered:  # a stuck or retired model: try the other speech models the account has
+                    discovered = True
+                    candidates += await self._discover_tts(tried)
+                continue
             except Exception as exc:
                 self._blocked_until["tts"] = time.monotonic() + 60
                 log.warning("Gemini text-to-speech (%s) failed (%s)", current, type(exc).__name__)
