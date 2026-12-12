@@ -456,9 +456,9 @@ class WallE:
                 return
             await self._deliver(line, message.channel, reference=None if plain else message, remember=False)
             return
-        await self._deliver(line, message.channel, reference=None if plain else message)
-        if spoken:
+        if spoken:  # start the speech request first so it runs while the text is being sent and saved
             self.voice_presence.say_soon(line)
+        await self._deliver(line, message.channel, reference=None if plain else message)
 
     async def converse(self, text: str, where: str = "in your DMs", cancelled_kind: str | None = "auto", *,
                        message: discord.Message | None = None, usable_images: list | None = None,

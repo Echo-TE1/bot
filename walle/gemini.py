@@ -161,18 +161,47 @@ class GeminiVoice:
             log.warning("All Gemini tiers failed")
             return None
 
+    @staticmethod
+    def _speech_config(voice: str):
+        return types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
+            ),
+        )
+
+    async def speak_stream(self, text: str, model: str, voice: str):
+        """Yield (PCM chunk, sample rate) as Gemini produces the audio, so playback can start before it is all ready.
+
+        Raises on failure (the caller falls back to speak()). Gives up if a chunk takes over 20 seconds.
+        """
+        if time.monotonic() < self._blocked_until.get("tts", 0.0):
+            return
+        self._roll_day()
+        if self._calls_today >= self.daily_limit:
+            return
+        self._calls_today += 1
+        stream = await asyncio.wait_for(
+            self._speech_client().aio.models.generate_content_stream(
+                model=self._tts_model or model, contents=text, config=self._speech_config(voice)),
+            timeout=30,
+        )
+        iterator = stream.__aiter__()
+        while True:
+            try:
+                chunk = await asyncio.wait_for(iterator.__anext__(), timeout=20)
+            except StopAsyncIteration:
+                return
+            content = chunk.candidates[0].content if chunk.candidates else None
+            for part in (content.parts if content else None) or []:
+                blob = part.inline_data
+                if blob and blob.data:
+                    match = re.search(r"rate=(\d+)", blob.mime_type or "")
+                    yield bytes(blob.data), int(match.group(1)) if match else 24000
+
     async def _speak_with(self, model: str, text: str, voice: str) -> tuple[bytes, int] | None:
         response = await asyncio.wait_for(
-            self._speech_client().aio.models.generate_content(
-                model=model,
-                contents=text,
-                config=types.GenerateContentConfig(
-                    response_modalities=["AUDIO"],
-                    speech_config=types.SpeechConfig(
-                        voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
-                    ),
-                ),
-            ),
+            self._speech_client().aio.models.generate_content(model=model, contents=text, config=self._speech_config(voice)),
             timeout=30,
         )
         for part in response.candidates[0].content.parts:

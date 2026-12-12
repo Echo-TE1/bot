@@ -6,8 +6,10 @@ delay; none of it can affect the bot's login or the rest of R2-B0.
 """
 
 import asyncio
+import audioop
 import io
 import logging
+import queue
 import re
 import shutil
 import time
@@ -19,6 +21,42 @@ log = logging.getLogger("walle.voice")
 CHECK_EVERY = 30        # seconds between "am I still in the channel?" checks
 MAX_BACKOFF = 600       # longest wait after repeated failed joins
 MAX_SPOKEN_SECONDS = 45
+OGG_LOW_LATENCY = "-page_duration 20000 -flush_packets 1"  # ffmpeg otherwise holds back ~1 s of audio before the first packet
+PREBUFFER_SECONDS = 0.4  # start playing once this much audio has arrived, so it doesn't stutter
+
+
+class _PCMPipe:
+    """File-like object ffmpeg reads from while Gemini is still producing audio. read() blocks until data or the end."""
+
+    def __init__(self):
+        self._queue: queue.Queue = queue.Queue()
+        self._buffer = b""
+        self._done = False
+
+    def feed(self, data: bytes):
+        self._queue.put(data)
+
+    def finish(self):
+        self._queue.put(None)
+
+    def read(self, size: int = -1) -> bytes:
+        while not self._buffer and not self._done:
+            try:
+                item = self._queue.get(timeout=60)
+            except queue.Empty:
+                item = None
+            if item is None:
+                self._done = True
+            else:
+                self._buffer += item
+        if size is None or size < 0:
+            out, self._buffer = self._buffer, b""
+        else:
+            out, self._buffer = self._buffer[:size], self._buffer[size:]
+        return out
+
+    def close(self):
+        pass
 
 
 def _ffmpeg() -> str:
@@ -149,13 +187,84 @@ class VoicePresence:
                 client = await self.ensure_connected()
                 if client is None:
                     return
+                if await self._say_streaming(client, text):
+                    return
                 speech = await self.walle.voice.speak(text, self.walle.config.tts_model, self.walle.config.tts_voice)
                 if speech is not None:
+                    pcm = speech[0]
+                    self._check_audio(len(pcm), speech[1], audioop.max(pcm[: len(pcm) // 2 * 2], 2))
                     await self._play(client, *speech)
         except Exception:
             log.warning("Could not speak", exc_info=True)
         finally:
             self._queued -= 1
+
+    @staticmethod
+    def _check_audio(length: int, rate: int, peak: int):
+        seconds = length / (rate * 2)
+        if peak < 200:
+            log.warning("The speech audio from Gemini is silent (peak %s over %.1fs); check the TTS model and voice", peak, seconds)
+        else:
+            log.info("Speaking %.1fs of audio (peak %s)", seconds, peak)
+
+    async def _say_streaming(self, client: discord.VoiceClient, text: str) -> bool:
+        """Play the speech while Gemini is still producing it. False if no audio arrived (the caller falls back)."""
+        pipe = _PCMPipe()
+        started = time.monotonic()
+        state = {"rate": 24000, "bytes": 0, "peak": 0, "error": None, "first": None}
+        ready = asyncio.Event()
+
+        async def produce():
+            try:
+                async for pcm, rate in self.walle.voice.speak_stream(text, self.walle.config.tts_model, self.walle.config.tts_voice):
+                    if state["bytes"] == 0:
+                        state["rate"], state["first"] = rate, time.monotonic() - started
+                    if state["bytes"] < rate * 2 * MAX_SPOKEN_SECONDS:
+                        pipe.feed(pcm)
+                        state["bytes"] += len(pcm)
+                        state["peak"] = max(state["peak"], audioop.max(pcm[: len(pcm) // 2 * 2], 2))
+                    if state["bytes"] >= rate * 2 * PREBUFFER_SECONDS:
+                        ready.set()
+            except Exception as exc:
+                state["error"] = exc
+            finally:
+                pipe.finish()
+                ready.set()
+
+        producer = asyncio.create_task(produce())
+        try:
+            try:
+                await asyncio.wait_for(ready.wait(), timeout=45)
+            except asyncio.TimeoutError:
+                pass
+            if state["bytes"] == 0:
+                if state["error"] is not None:
+                    log.warning("Streaming speech failed (%s); trying the non-streaming request", type(state["error"]).__name__)
+                return False
+            if not client.is_connected() or client.is_playing():
+                return True
+            rate = state["rate"]
+            source = discord.FFmpegOpusAudio(
+                pipe, executable=_ffmpeg(), pipe=True, bitrate=64, options=OGG_LOW_LATENCY,
+                # no input probing or buffering: ffmpeg otherwise waits for ~1.5 s of audio before it produces anything
+                before_options=f"-f s16le -ar {rate} -ac 1 -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0",
+            )
+            loop = asyncio.get_running_loop()
+            done = asyncio.Event()
+            self._playing = True
+            try:
+                client.play(source, after=lambda error: loop.call_soon_threadsafe(done.set))
+                await asyncio.wait_for(done.wait(), timeout=MAX_SPOKEN_SECONDS + 30)
+            except asyncio.TimeoutError:
+                client.stop()
+            finally:
+                self._playing = False
+            self._check_audio(state["bytes"], rate, state["peak"])
+            log.info("Speech: first audio after %.1fs", state["first"] or 0)
+            return True
+        finally:
+            producer.cancel()
+            pipe.finish()
 
     def say_soon(self, text: str):
         asyncio.create_task(self.say(text))
@@ -203,7 +312,7 @@ class VoicePresence:
         done = asyncio.Event()
         source = discord.FFmpegOpusAudio(
             io.BytesIO(pcm), executable=_ffmpeg(), pipe=True, bitrate=64,
-            before_options=f"-f s16le -ar {rate} -ac 1",
+            before_options=f"-f s16le -ar {rate} -ac 1", options=OGG_LOW_LATENCY,
         )
         self._playing = True
         try:
