@@ -19,12 +19,14 @@ from PIL import Image
 from pymongo import AsyncMongoClient
 
 import chat_actions
+import serveractions
 import servers as server_commands
 from crashguard import CrashGuard, env_flag, env_number
 from lifecycle import INSTANCE_ID, Supervisor, install_pacer, retry_after
 from uploadlog import AssetArchive, UploadLog
 from walle import WallE, WallEConfig
 from walle import commands as walle_commands
+from walle import tools as walle_tools
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("walle.bot")
@@ -725,6 +727,11 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
     """Runs a tool the AI asked for. Only reached for the owner's DMs / home-channel messages."""
     if not await chat_allowed(message):
         return {"ok": False, "summary": "Not allowed."}
+    if name in walle_tools.SERVER_TOOLS:
+        keep = frozenset(i for i in (walle.config.home_channel_id, walle.config.voice_channel_id) if i)
+        return await serveractions.run(name, args, message, bot, ALLOWED, walle.config.home_channel_id, keep)
+    if message.guild is not None and not walle.is_home(message.channel.id):
+        return {"ok": False, "summary": "Uploads and asset cards only work in DMs and the private home channel."}
     if name == "upload_asset":
         kind = args.get("kind") if args.get("kind") in ("Decal", "Image") else "Decal"
         access = args.get("access") if args.get("access") in ("Private", "Open Use") else "Private"

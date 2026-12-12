@@ -157,3 +157,12 @@ Settings: `CRASH_ALERTS` (default `true`), `ALERT_MIN_GAP_SECONDS`, `ALERT_MAX_P
 ## Voice channel
 
 Set `WALLE_VOICE_CHANNEL_ID` to a voice (or stage) channel ID and R2-B0 joins it, stays there (it rejoins within about 30 seconds if disconnected or after a restart) and, when the owner joins, says a short in-character greeting out loud. The greeting is written by the AI and spoken with Gemini text-to-speech (`WALLE_TTS_MODEL`, `WALLE_TTS_VOICE`); at most one per `WALLE_VOICE_GREET_COOLDOWN_SECONDS` (default 600). The bot needs the Connect and Speak permissions in that channel. It needs `PyNaCl`, `davey` and `imageio-ffmpeg` (in `requirements.txt`; the last one ships its own ffmpeg, so nothing has to be installed on the server). It stays in the channel only while the service is awake, so keep the `/health` pinger running. If joining fails, the reason is logged and it retries with a growing delay without affecting anything else.
+
+## Server management by chat
+
+The owner can ask the AI to manage a server in plain language ("mute alice for an hour", "ban 123456789012345678", "make a voice channel called Lounge under Games", "unban bob"). It works in the server where the message is sent (mention or reply to the bot, or use the home channel), and from DMs for the home channel's server (or the only server the bot is in). Actions: kick, ban, unban, mute / unmute (a timeout, or a voice-only mute), create text / voice channels and categories, delete channels.
+
+- **Confirm buttons:** kicks, bans and channel deletions only happen after the owner (or the other allowed user) presses **Confirm**; everything else runs at once. Unconfirmed requests expire after 60 seconds.
+- **Never touched:** the two allowed users, the bot itself and the server owner. Channel deletion also refuses the home channel, the voice channel and the server's rules / updates / system channels.
+- **Permissions:** the bot needs Kick Members, Ban Members, Moderate Members, Manage Channels and Mute Members, and its role must sit above the members it acts on. Without them the AI reports that it lacks permission.
+- Names are matched against the server's members; if several match, the AI asks for the exact name or ID. Each action is recorded in the server's audit log with the owner's name.
