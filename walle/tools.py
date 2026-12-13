@@ -34,8 +34,7 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
                 parameters=types.Schema(type=obj, properties={"count": types.Schema(type=integer, description="How many times to shake the tree, 1 to 5 (default 1)")})),
             types.FunctionDeclaration(
                 name=BANANA_LIST,
-                description="Show their banana collection: every banana type, which ones they own, which are missing, their progress and rank. A paged card appears right after your reply.",
-                parameters=types.Schema(type=obj, properties={})),
+                description="Show their banana collection: every banana type, which ones they own, which are missing, their progress and rank. A paged card appears right after your reply."),
         ]
     if assets:
         found += _asset_declarations(string, integer, array)
@@ -174,8 +173,7 @@ def _memory_declarations(string, integer):
                 "at": types.Schema(type=string, description="Their local time, YYYY-MM-DD HH:MM"),
             }, required=["text"])),
         types.FunctionDeclaration(
-            name="list_reminders", description="List the owner's pending reminders.",
-            parameters=types.Schema(type=obj, properties={})),
+            name="list_reminders", description="List the owner's pending reminders."),
         types.FunctionDeclaration(
             name="cancel_reminder", description="Cancel pending reminders that mention some words, or 'all'.",
             parameters=types.Schema(type=obj, properties={"about": types.Schema(type=string)}, required=["about"])),

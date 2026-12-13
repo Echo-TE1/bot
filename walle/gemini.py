@@ -135,10 +135,24 @@ class GeminiVoice:
                     line = await self._ask(model, contents, max_tokens, temperature, tools)
                 except errors.APIError as exc:
                     code = exc.code or 0
-                    # 429 quota/rate limit and 5xx outages are temporary; 400/404 mean a bad model name.
-                    backoff = 300 if code == 429 else 60 if code >= 500 else 3600 if code in (400, 403, 404) else 30
+                    detail = " ".join(str(getattr(exc, "message", "") or "").split())[:200]
+                    if code == 400 and tools:
+                        # Our tool list was rejected, not the model. Say so, and answer this turn without tools
+                        # instead of shutting the model off for an hour.
+                        log.warning("Gemini tier %s (%s) rejected the tool list (HTTP 400: %s); answering without tools", tier, model, detail)
+                        try:
+                            line = await self._ask(model, contents, max_tokens, temperature, None)
+                        except Exception:
+                            line = None
+                        if line:
+                            self.last_model = model
+                            return line
+                        continue
+                    # 429 quota/rate limit and 5xx outages are temporary; 404 and 403 mean a bad model name or key.
+                    backoff = 300 if code == 429 else 60 if code >= 500 else 3600 if code in (403, 404) else 600 if code == 400 else 30
                     self._block(model, backoff)
-                    log.warning("Gemini tier %s (%s) failed with HTTP %s; cooling down %ss", tier, model, code, backoff)
+                    log.warning("Gemini tier %s (%s) failed with HTTP %s; cooling down %ss%s", tier, model, code, backoff,
+                                f" ({detail})" if detail else "")
                     continue
                 except Exception as exc:
                     self._block(model, 30)
