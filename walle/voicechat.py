@@ -25,6 +25,16 @@ OGG_LOW_LATENCY = "-page_duration 20000 -flush_packets 1"  # ffmpeg otherwise ho
 PREBUFFER_SECONDS = 0.4  # start playing once this much audio has arrived, so it doesn't stutter
 
 
+class _OpusSource(discord.FFmpegOpusAudio):
+    """FFmpegOpusAudio that doesn't send the Ogg stream's OpusHead/OpusTags header packets as if they were audio."""
+
+    def read(self) -> bytes:
+        data = super().read()
+        while data[:8] in (b"OpusHead", b"OpusTags"):
+            data = super().read()
+        return data
+
+
 class _PCMPipe:
     """File-like object ffmpeg reads from while Gemini is still producing audio. read() blocks until data or the end."""
 
@@ -310,7 +320,7 @@ class VoicePresence:
             if not client.is_connected() or client.is_playing():
                 return True
             fmt = "-f mp3" if provider == "edge" else f"-f s16le -ar {state['rate']} -ac 1"
-            source = discord.FFmpegOpusAudio(
+            source = _OpusSource(
                 pipe, executable=_ffmpeg(), pipe=True, bitrate=64, options=OGG_LOW_LATENCY,
                 # no input probing or buffering: ffmpeg otherwise waits for ~1.5 s of audio before it produces anything
                 before_options=f"{fmt} -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0",
@@ -381,7 +391,7 @@ class VoicePresence:
             pcm = pcm[: rate * 2 * MAX_SPOKEN_SECONDS]
         loop = asyncio.get_running_loop()
         done = asyncio.Event()
-        source = discord.FFmpegOpusAudio(
+        source = _OpusSource(
             io.BytesIO(pcm), executable=_ffmpeg(), pipe=True, bitrate=64,
             before_options=f"-f s16le -ar {rate} -ac 1", options=OGG_LOW_LATENCY,
         )
