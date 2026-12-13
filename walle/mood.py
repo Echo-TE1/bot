@@ -21,7 +21,7 @@ MOODS = {
     "chatty":  ("💬", "chatty",  "chatting and eating snacks"),
     "sleepy":  ("😴", "sleepy",  "napping on a pile of bananas. zzz"),
     "lonely":  ("🥺", "lonely",  "waiting for you. very patiently"),
-    "curious": ("👀", "curious", "found something shiny. ooh"),
+    "curious": ("👀", "curious", "found something shiny"),
     "goofy":   ("🤪", "goofy",   "being silly. on purpose"),
     "chill":   ("🌙", "chill",   "snack break"),
     "busy":    ("🧹", "busy",    "on a very important job"),
