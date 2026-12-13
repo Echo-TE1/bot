@@ -182,3 +182,11 @@ Every WARNING and ERROR line that goes to Render's log is also posted in channel
 ### Which voice speaks
 
 `WALLE_TTS_PROVIDER` (default `auto`) tries Gemini speech first; when Gemini refuses (for example the free-tier quota is used up, HTTP 429) or fails, it speaks with a free Microsoft Edge neural voice through the `edge-tts` package instead, so no API key or billing is needed (`WALLE_EDGE_VOICE`, default `en-US-AriaNeural`). A model that returns 429 is skipped until Gemini says it can be used again; other speech models are tried meanwhile. Set `gemini` or `edge` to force one voice. The Edge endpoint is unofficial and could change or block a host; Gemini remains the better-sounding option if you have billing enabled on your key.
+
+### Audio uploads
+
+`/audio` uploads an MP3, OGG, WAV or FLAC (up to 20 MB; Roblox also limits audio to 7 minutes) to the group. In chat, attach the file and say "upload this song as Boom" (or ask the AI); it shows the same Upload button first. Audio assets have no picture card.
+
+### Memory and reminders
+
+The AI keeps short notes about you (ask it to "remember ..." or "forget ...") and sets reminders ("remind me in 20 minutes to ..."). Both are stored in MongoDB (`walle_memory`, `walle_reminders`) and survive restarts. Reminders arrive by DM, and are spoken if you're in the voice channel; one that came due while the bot was offline is sent when it returns. Up to 60 notes and 40 pending reminders. `WALLE_HISTORY_TURNS` (default 20) sets how many recent turns the AI sees.

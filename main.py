@@ -44,6 +44,7 @@ ROBLOX_BASE = "https://apis.roblox.com/assets/v1/"
 REPO = "realecho253-coder/Bot"
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_AUDIO_BYTES = 20 * 1024 * 1024  # Roblox's own audio limit
 MONTHLY_UPLOAD_BUDGET = 500_000_000
 MAX_PIXELS = 16_000_000
 POLL_INTERVAL = 300  # seconds between Roblox status checks
@@ -228,7 +229,8 @@ def asset_embed(row):
         color=discord.Color.blurple(),
     )
     e.set_footer(text=FOOTER)
-    e.set_image(url=f"https://www.roblox.com/asset-thumbnail/image?assetId={aid}&width=420&height=420&format=png")
+    if row.get("type") != "Audio":
+        e.set_image(url=f"https://www.roblox.com/asset-thumbnail/image?assetId={aid}&width=420&height=420&format=png")
     return e
 
 
@@ -428,6 +430,20 @@ def read_image(data: bytes):
         raise ValueError("Invalid or oversized image.") from None
 
 
+def read_audio(data: bytes) -> tuple[str, str]:
+    """Check an audio file by its first bytes and return (content type, file extension). Roblox takes MP3, OGG, WAV and FLAC."""
+    head = data[:12]
+    if head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
+        return "audio/mpeg", "mp3"
+    if head[:4] == b"OggS":
+        return "audio/ogg", "ogg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "audio/wav", "wav"
+    if head[:4] == b"fLaC":
+        return "audio/flac", "flac"
+    raise ValueError("Use an MP3, OGG, WAV or FLAC audio file.")
+
+
 def make_preview(data: bytes) -> bytes | None:
     """A small picture (at most 256 px, under 200 KB) kept with the asset so it can always be shown."""
     try:
@@ -445,12 +461,18 @@ def make_preview(data: bytes) -> bytes | None:
 
 async def submit_upload(user_id: int, attachment: discord.Attachment, access: str, kind: str, name: str | None = None) -> str:
     """Validate and send one image to Roblox. Returns the display name. Raises ValueError for user errors."""
-    if not 0 < attachment.size <= MAX_UPLOAD_BYTES:
-        raise ValueError("Maximum attachment size is 10 MB.")
+    audio = kind == "Audio"
+    limit = MAX_AUDIO_BYTES if audio else MAX_UPLOAD_BYTES
+    if not 0 < attachment.size <= limit:
+        raise ValueError(f"Maximum attachment size is {limit // (1024 * 1024)} MB.")
 
     data = await attachment.read()
-    fmt = read_image(data)
-    preview = make_preview(data)
+    if audio:
+        mime, ext = read_audio(data)
+        fmt, preview = None, None  # audio has no picture to keep
+    else:
+        fmt = read_image(data)
+        preview = make_preview(data)
 
     # Conservative monthly upload allowance. Counted only for valid images.
     month = datetime.now(timezone.utc).strftime("%Y-%m")
@@ -469,7 +491,9 @@ async def submit_upload(user_id: int, attachment: discord.Attachment, access: st
     }
     form = FormData()
     form.add_field("request", json.dumps(request), content_type="application/json")
-    if fmt == "PNG":
+    if audio:
+        form.add_field("fileContent", data, filename=f"upload.{ext}", content_type=mime)
+    elif fmt == "PNG":
         form.add_field("fileContent", data, filename="upload.png", content_type="image/png")
     else:
         form.add_field("fileContent", data, filename="upload.jpg", content_type="image/jpeg")
@@ -667,36 +691,43 @@ async def confirm_chat_upload(message: discord.Message, pictures: list, names: l
                 problems.append(f"{attachment.filename}: the upload failed, try again later")
         lines = []
         if done:
-            lines.append(f"✅ **{kind}{'s' if len(done) > 1 else ''} submitted:** " + ", ".join(done))
+            lines.append(f"✅ **{'Audio' if kind == 'Audio' else kind + ('s' if len(done) > 1 else '')} submitted:** " + ", ".join(done))
             lines.append(f"**Requested access:** {access} · **Status:** Processing")
             lines.append("Updates will arrive in the log channels and by DM. The bot does not change access; set it in Creator Hub.")
         lines += [f"⚠️ {problem}" for problem in problems]
         return "\n".join(lines) or "❌ Nothing was uploaded."
 
     embed = discord.Embed(
-        title=f"Upload {len(pictures)} {kind.lower()}{'s' if len(pictures) > 1 else ''}?",
+        title=f"Upload {len(pictures)} {'audio file' if kind == 'Audio' else kind.lower()}{'s' if len(pictures) > 1 else ''}?",
         description="\n".join(f"• {name}" for name in names) + f"\n\n**Requested access:** {access}" + (f"\n{notes}" if notes else ""),
         color=discord.Color.orange(),
     )
-    embed.set_image(url=pictures[0].url)
+    if kind != "Audio":
+        embed.set_image(url=pictures[0].url)
     return await serveractions.ask(message, ALLOWED, "Ready to upload to Roblox. Press **Upload** to send it (nothing is sent until you do).",
                                    do, embed=embed, label="Upload", style=discord.ButtonStyle.success, icon="📤")
 
 
 async def chat_upload(message: discord.Message, request: chat_actions.UploadRequest):
     images = [a for a in message.attachments if chat_actions.is_image_attachment(a.filename, a.content_type)]
-    if not images:
-        await chat_send(message, "Nothing to upload", "I can only upload PNG or JPEG pictures. Attach one and ask again.",
+    sounds = [a for a in message.attachments if chat_actions.is_audio_attachment(a.filename, a.content_type)]
+    kind = request.kind
+    if request.kind_guessed and sounds and not images:
+        kind = "Audio"  # they attached a sound and didn't say what to make of it
+    files = sounds if kind == "Audio" else images
+    if not files:
+        what, hint = ("audio files", "an MP3, OGG, WAV or FLAC file") if kind == "Audio" else ("pictures", "a PNG or JPEG picture")
+        await chat_send(message, "Nothing to upload", f"I can only upload {what} I can see. Attach {hint} and ask again.",
                         discord.Color.orange(), flavor="failure")
         return
-    chosen = images[:chat_actions.MAX_FILES]
+    chosen = files[:chat_actions.MAX_FILES]
     names = chat_actions.numbered_names(request.name, [a.filename for a in chosen])
     notes = []
-    if request.kind_guessed:
+    if request.kind_guessed and kind != "Audio":
         notes.append("You didn't say decal or image, so this is a decal. Say \"image\" next time if you want an image.")
-    if len(images) > len(chosen):
-        notes.append(f"I only take {chat_actions.MAX_FILES} pictures at a time; the rest were skipped.")
-    await confirm_chat_upload(message, chosen, names, request.kind, request.access, "\n".join(notes))
+    if len(files) > len(chosen):
+        notes.append(f"I only take {chat_actions.MAX_FILES} files at a time; the rest were skipped.")
+    await confirm_chat_upload(message, chosen, names, kind, request.access, "\n".join(notes))
 
 
 async def chat_show(message: discord.Message, request: chat_actions.ShowRequest):
@@ -753,11 +784,17 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
     if message.guild is not None and not walle.is_home(message.channel.id):
         return {"ok": False, "summary": "Uploads and asset cards only work in DMs and the private home channel."}
     if name == "upload_asset":
-        kind = args.get("kind") if args.get("kind") in ("Decal", "Image") else "Decal"
+        sounds = [a for a in message.attachments if chat_actions.is_audio_attachment(a.filename, a.content_type)]
+        kind = args.get("kind") if args.get("kind") in ("Decal", "Image", "Audio") else ("Audio" if sounds and not images else "Decal")
         access = args.get("access") if args.get("access") in ("Private", "Open Use") else "Private"
-        pictures = [a for a in images if chat_actions.is_image_attachment(a.filename, a.content_type)]
-        if not pictures:
-            return {"ok": False, "summary": "No PNG or JPEG picture to upload. Ask them to send one (Roblox only takes PNG or JPEG)."}
+        if kind == "Audio":
+            pictures = sounds
+            if not pictures:
+                return {"ok": False, "summary": "No audio file attached. Ask them to send an MP3, OGG, WAV or FLAC file with the request."}
+        else:
+            pictures = [a for a in images if chat_actions.is_image_attachment(a.filename, a.content_type)]
+            if not pictures:
+                return {"ok": False, "summary": "No PNG or JPEG picture to upload. Ask them to send one (Roblox only takes PNG or JPEG)."}
         chosen = pictures[:chat_actions.MAX_FILES]
         names = chat_actions.numbered_names(chat_actions.clean_name(args.get("name"), "") or None, [a.filename for a in chosen])
         notes = f"Only {chat_actions.MAX_FILES} pictures at a time, the rest were skipped." if len(pictures) > len(chosen) else ""
@@ -770,7 +807,7 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
         ids = [str(i) for i in (args.get("asset_ids") or []) if str(i).isdigit()][:chat_actions.MAX_SHOWN]
         if ids:
             query["asset_id"] = {"$in": ids}
-        if args.get("kind") in ("Decal", "Image"):
+        if args.get("kind") in ("Decal", "Image", "Audio"):
             query["type"] = args["kind"]
         if args.get("name"):
             query["name"] = {"$regex": re.escape(str(args["name"])[:80]), "$options": "i"}
@@ -820,6 +857,14 @@ async def decals(i: discord.Interaction, attachment: discord.Attachment, access:
 @app_commands.describe(attachment="PNG or JPEG", access="Requested access", name="Name for the image (default: the file name)")
 async def image(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = ""):
     await upload(i, attachment, access, "Image", name)
+
+
+@tree.command(name="audio", description="Upload a group audio file")
+@everywhere
+@app_commands.choices(access=ACCESS_CHOICES)
+@app_commands.describe(attachment="MP3, OGG, WAV or FLAC (up to 20 MB, 7 minutes)", access="Requested access", name="Name for the audio (default: the file name)")
+async def audio(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = ""):
+    await upload(i, attachment, access, "Audio", name)
 
 
 @tree.command(name="list", description="List tracked group assets")

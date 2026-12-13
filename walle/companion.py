@@ -372,10 +372,13 @@ class WallE:
                 text = text.replace(token, "")
         text = text.strip()
         pictures = len(self._image_attachments(message))
-        others = len(message.attachments) - pictures
+        sounds = sum(1 for a in message.attachments if a.filename.lower().endswith((".mp3", ".ogg", ".wav", ".flac")) or (a.content_type or "").startswith("audio/"))
+        others = len(message.attachments) - pictures - sounds
         if pictures:
             text = (text + f"\n[sent {pictures} picture(s)]").strip()
-        if others:
+        if sounds:
+            text = (text + f"\n[sent {sounds} audio file(s)]").strip()
+        if others > 0:
             text = (text + f"\n[sent {others} other attachment(s)]").strip()
         return text
 
@@ -486,7 +489,7 @@ class WallE:
             self._expire_greeting(s, now)
             notes = [f"They're talking to you {where}."]
             if message is not None:
-                abilities = ("upload their pictures to Roblox, show their assets, and " if assets else "") + (
+                abilities = ("upload their pictures or audio files to Roblox, show their assets, and " if assets else "") + (
                     "manage the server (kick, ban, unban, mute or unmute members, create or delete channels)")
                 notes.append(
                     f"You can {abilities} yourself with your tools. When they ask for any of these, call the tool; never tell "

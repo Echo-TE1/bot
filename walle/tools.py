@@ -59,13 +59,13 @@ def _asset_declarations(string, integer, array):
         types.FunctionDeclaration(
             name=UPLOAD,
             description=(
-                "Prepare an upload of the picture(s) the owner attached to Roblox as a group asset: it posts a preview with an Upload button they must press. Use it whenever they ask to upload, "
+                "Prepare an upload of the picture(s) or audio file(s) (MP3, OGG, WAV, FLAC) the owner attached to Roblox as a group asset: it posts a preview with an Upload button they must press. Use it whenever they ask to upload, "
                 "save, make or turn a picture into a decal or image. It uses the PNG/JPEG pictures attached to their latest "
                 "message, or else the ones they sent most recently. Pick sensible defaults instead of asking: Decal unless "
                 "they said image, Private unless they said open use, and a short name from what they said or from the picture."
             ),
             parameters=types.Schema(type=types.Type.OBJECT, properties={
-                "kind": types.Schema(type=string, enum=["Decal", "Image"], description="Decal (default) or Image"),
+                "kind": types.Schema(type=string, enum=["Decal", "Image", "Audio"], description="Decal (default), Image, or Audio for a sound file"),
                 "name": types.Schema(type=string, description="Display name, at most 50 characters"),
                 "access": types.Schema(type=string, enum=["Private", "Open Use"], description="Requested access, Private by default"),
             }),
@@ -79,7 +79,7 @@ def _asset_declarations(string, integer, array):
             parameters=types.Schema(type=types.Type.OBJECT, properties={
                 "asset_ids": types.Schema(type=array, items=types.Schema(type=string), description="Specific asset IDs, if given"),
                 "name": types.Schema(type=string, description="Part of the asset name to search for"),
-                "kind": types.Schema(type=string, enum=["Decal", "Image"], description="Only this kind, if they said"),
+                "kind": types.Schema(type=string, enum=["Decal", "Image", "Audio"], description="Only this kind, if they said"),
                 "count": types.Schema(type=integer, description="How many of the newest to show, 1 to 5 (default 5)"),
             }),
         ),

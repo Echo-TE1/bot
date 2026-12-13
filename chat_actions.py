@@ -20,9 +20,11 @@ _UPLOAD_VERB = re.compile(r"\bupload(?:ing)?\b", re.IGNORECASE)
 _MAKE_VERB = re.compile(r"\b(?:make|turn|add|save|put|post|send)\b", re.IGNORECASE)
 _DECAL = re.compile(r"\bdecals?\b", re.IGNORECASE)
 _IMAGE = re.compile(r"\b(?:images?|pictures?|pics?)\b", re.IGNORECASE)
+_AUDIO = re.compile(r"\b(?:audios?|sounds?|songs?|music|mp3s?|oggs?|wavs?|flac|tracks?|sfx)\b", re.IGNORECASE)
+AUDIO_EXTS = (".mp3", ".ogg", ".wav", ".flac")
 _OPEN = re.compile(r"\bopen[\s-]*use\b|\bpublic\b|\bopen\b", re.IGNORECASE)
 _SHOW_VERB = re.compile(r"\b(?:show|display|see|view|list|pull\s+up|bring\s+up|get|give|let\s+me\s+see)\b", re.IGNORECASE)
-_ASSET_NOUN = re.compile(r"\b(?:assets?|decals?|images?|pictures?|pics?|library|uploads)\b", re.IGNORECASE)
+_ASSET_NOUN = re.compile(r"\b(?:assets?|decals?|images?|pictures?|pics?|library|uploads|audios?|sounds?|songs?|music|tracks?)\b", re.IGNORECASE)
 _ID = re.compile(r"(?<!\d)\d{6,20}(?!\d)")
 _COUNT = re.compile(r"\b(?:last|latest|recent|newest|past)\s+(\d{1,2})\b|\b(\d{1,2})\s+(?:latest|recent|newest|last)\b", re.IGNORECASE)
 _FIRST_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
@@ -39,7 +41,7 @@ def clean_name(text: str | None, fallback: str = "Image") -> str:
 
 @dataclass
 class UploadRequest:
-    kind: str                # "Decal" or "Image"
+    kind: str                # "Decal", "Image" or "Audio"
     access: str              # "Private" or "Open Use"
     name: str | None         # None -> use each file's own name
     kind_guessed: bool = False
@@ -49,7 +51,7 @@ class UploadRequest:
 class ShowRequest:
     asset_ids: list[str] = field(default_factory=list)
     name: str | None = None
-    kind: str | None = None  # "Decal", "Image" or None for both
+    kind: str | None = None  # "Decal", "Image", "Audio" or None for all
     count: int = MAX_SHOWN
 
 
@@ -57,7 +59,7 @@ def wants_upload(text: str) -> bool:
     """True only when the message clearly asks for an upload (not just a mention of decals)."""
     if _UPLOAD_VERB.search(text):
         return True
-    return bool(_MAKE_VERB.search(text) and (_DECAL.search(text) or _IMAGE.search(text)))
+    return bool(_MAKE_VERB.search(text) and (_DECAL.search(text) or _IMAGE.search(text) or _AUDIO.search(text)))
 
 
 def parse_upload(text: str) -> UploadRequest | None:
@@ -65,7 +67,9 @@ def parse_upload(text: str) -> UploadRequest | None:
     if not wants_upload(text):
         return None
     decal, image = bool(_DECAL.search(text)), bool(_IMAGE.search(text))
-    if decal and not image:
+    if _AUDIO.search(text) and not decal and not image:
+        kind, guessed = "Audio", False
+    elif decal and not image:
         kind, guessed = "Decal", False
     elif image and not decal:
         kind, guessed = "Image", False
@@ -96,7 +100,9 @@ def parse_show(text: str, has_attachments: bool = False) -> ShowRequest | None:
             request.asset_ids.append(found)
     request.asset_ids = request.asset_ids[:MAX_SHOWN]
     decal, image = bool(_DECAL.search(text)), bool(_IMAGE.search(text))
-    if decal and not image:
+    if _AUDIO.search(text) and not decal and not image:
+        request.kind = "Audio"
+    elif decal and not image:
         request.kind = "Decal"
     elif image and not decal:
         request.kind = "Image"
@@ -118,6 +124,12 @@ def parse_show(text: str, has_attachments: bool = False) -> ShowRequest | None:
 def is_image_attachment(filename: str, content_type: str | None) -> bool:
     kind = (content_type or "").split(";")[0].strip().lower()
     return kind in ("image/png", "image/jpeg", "image/jpg") or filename.lower().endswith((".png", ".jpg", ".jpeg"))
+
+
+def is_audio_attachment(filename: str, content_type: str | None) -> bool:
+    kind = (content_type or "").split(";")[0].strip().lower()
+    return kind in ("audio/mpeg", "audio/mp3", "audio/ogg", "audio/wav", "audio/x-wav", "audio/wave", "audio/flac", "audio/x-flac") \
+        or filename.lower().endswith(AUDIO_EXTS)
 
 
 def numbered_names(base: str | None, filenames: list[str]) -> list[str]:
