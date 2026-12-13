@@ -71,13 +71,45 @@ def card(title: str, description: str = "") -> discord.Embed:
     return e
 
 
+class _InteractionChannel:
+    """Sends like a channel, but through the command's follow-up, which works in every DM and server."""
+
+    def __init__(self, interaction: discord.Interaction, private: bool):
+        self.id = interaction.channel_id or 0
+        self._i, self._private = interaction, private
+
+    async def send(self, content=None, **kwargs):
+        kwargs.pop("reference", None)
+        kwargs.pop("mention_author", None)
+        kwargs = {k: v for k, v in kwargs.items() if v is not None}
+        kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
+        return await self._i.followup.send(content if content is not None else discord.utils.MISSING,
+                                           ephemeral=self._private, wait=True, **kwargs)
+
+
+class InteractionMessage:
+    """Lets a slash command run the AI's tools, which expect a chat message: same fields, replies via the follow-up."""
+
+    def __init__(self, interaction: discord.Interaction, private: bool, attachments: list):
+        self.id = interaction.id
+        self.author = interaction.user
+        self.guild = interaction.guild
+        self.attachments = attachments
+        self.content = ""
+        self.reference = None
+        self.mentions: list = []
+        self.channel = _InteractionChannel(interaction, private)
+
+
 def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allowed):
     """Register July's commands. `authorized` and `everywhere` come from main.py."""
 
     @tree.command(name="ask", description="Ask July anything")
     @everywhere
-    @app_commands.describe(question="What do you want to ask?", private="Only you can see the answer")
-    async def ask(i: discord.Interaction, question: app_commands.Range[str, 1, 1500], private: bool = False):
+    @app_commands.describe(question="What do you want to ask?", attachment="A picture to look at or upload, or an audio file to upload",
+                           private="Only you can see the answer")
+    async def ask(i: discord.Interaction, question: app_commands.Range[str, 1, 1500], attachment: discord.Attachment | None = None,
+                  private: bool = False):
         if i.user.id not in allowed:
             await i.response.send_message(embed=card("Access denied", "July only takes assignments from its operators."), ephemeral=True)
             return
@@ -85,12 +117,25 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             await i.response.send_message(embed=card("July is offline", "Its brain isn't connected (no Gemini key)."), ephemeral=True)
             return
         await i.response.defer(ephemeral=private, thinking=True)
-        line = await walle.converse(question, where="through the /ask command")
-        if line is None:
-            await i.followup.send(lines.BUSY, ephemeral=private)
-            return
-        await i.followup.send(line, ephemeral=private, allowed_mentions=discord.AllowedMentions.none())
-        await walle.record(line)
+        msg = InteractionMessage(i, private, [attachment] if attachment else [])
+        guest = i.user.id != walle.owner_id  # the other trusted user: assets only, never the owner's chat
+        try:
+            usable = walle._image_attachments(msg)
+            pictures = await walle._read_images(usable)
+            assets = i.guild is None or walle.is_home(i.channel_id or 0)  # asset cards: DMs and the home channel only
+            if guest:
+                line = await walle.guest_reply(msg, question, usable, pictures, assets)
+            else:
+                line = await walle.converse(question, where="through the /ask command", message=msg, usable_images=usable,
+                                            pictures=pictures, assets=assets)
+            if line is None:
+                await i.followup.send(lines.BUSY, ephemeral=private)
+                return
+            await i.followup.send(line, ephemeral=private, allowed_mentions=discord.AllowedMentions.none())
+            if not guest:
+                await walle.record(line)
+        finally:
+            await walle._flush_after(msg.id)  # cards the AI asked for follow its answer
 
     @tree.command(name="mood", description="Show July's current mood")
     @everywhere

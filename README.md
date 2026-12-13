@@ -202,3 +202,7 @@ On top of kick/ban/mute, the AI can **create** text, voice, announcement, forum 
 ### Other trusted users in DMs
 
 The second allowed user can DM July too. The AI helps them with the group's assets only (upload, show, archive, restore). It never sees the owner's chat history, notes or reminders, and their short chat is kept in memory only.
+
+### `/ask` can do the same things as chat
+
+`/ask` now runs the AI with its tools: it can show, upload (attach a picture or audio file with the `attachment` option), archive and restore assets, and hand out bananas, in DMs and the home channel. Answers and cards arrive as follow-ups of the command, so it also works in DMs where the bot isn't a member (user-installed), and with `private` on the cards are private too. The other trusted user gets the assets-only version, with none of the owner's history.

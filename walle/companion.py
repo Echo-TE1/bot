@@ -446,8 +446,22 @@ class WallE:
             return
         usable = self._image_attachments(message)
         pictures = await self._read_images(usable)
+        try:
+            async with message.channel.typing():
+                line = await self.guest_reply(message, text, usable, pictures)
+            line = line or self._busy_line()
+            if line:
+                await self._deliver(line, message.channel, remember=False)
+        finally:
+            await self._flush_after(message.id)
+
+    async def guest_reply(self, message, text: str, usable: list, pictures: list, assets: bool = True) -> str | None:
+        """The AI's answer to another trusted user (assets only). Their short chat is kept in memory so follow-ups work."""
+        if not self.voice.available():
+            return None
+        user_id = message.author.id
         now = time.time()
-        chat = self._guest_chat.get(message.author.id)
+        chat = self._guest_chat.get(user_id)
         if not chat or now - chat["at"] > 1800:
             chat = {"at": now, "turns": []}
         wrapped = self._wrap(GUEST_NOTE, message=text, facts=await self._facts(), guest=True)
@@ -455,17 +469,12 @@ class WallE:
         contents.append(types.Content(role="user", parts=[types.Part(text=wrapped)]))
         if pictures:
             contents[-1].parts.extend(types.Part.from_bytes(data=data, mime_type=mime) for mime, data in pictures)
-        try:
-            async with message.channel.typing():
-                line = await self._converse_with_tools(contents, message, usable, True, guest=True)
-            line = line or self._busy_line()
-            if line:
-                await self._deliver(line, message.channel, remember=False)
-                chat["turns"] = (chat["turns"] + [("user", text[:800]), ("model", line)])[-8:]
-                chat["at"] = now
-                self._guest_chat[message.author.id] = chat
-        finally:
-            await self._flush_after(message.id)
+        line = await self._converse_with_tools(contents, message, usable, assets, guest=True)
+        if line:
+            chat["turns"] = (chat["turns"] + [("user", text[:800]), ("model", line)])[-8:]
+            chat["at"] = now
+            self._guest_chat[user_id] = chat
+        return line
 
     async def on_owner_message(self, message: discord.Message):
         """Owner DMed July, or mentioned/replied to it in a server."""
