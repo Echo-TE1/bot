@@ -17,14 +17,14 @@ MAX_STATUS_CHARS = 60
 
 # key: (emoji, label, fallback status if Gemini is unavailable)
 MOODS = {
-    "happy":   ("😊", "happy",   "user detected. systems delighted"),
-    "chatty":  ("💬", "chatty",  "mid-conversation. processing"),
-    "sleepy":  ("😴", "sleepy",  "low power mode. zzz"),
-    "lonely":  ("🥺", "lonely",  "awaiting input. patiently"),
-    "curious": ("👀", "curious", "analysing a suspicious object"),
-    "goofy":   ("🤪", "goofy",   "recalibrating. mostly"),
-    "chill":   ("🌙", "chill",   "idle. suspiciously calm"),
-    "busy":    ("🧹", "busy",    "running operations"),
+    "happy":   ("😊", "happy",   "my boss is here. so happy"),
+    "chatty":  ("💬", "chatty",  "busy gossiping with boss"),
+    "sleepy":  ("😴", "sleepy",  "curled up in a drawer. zzz"),
+    "lonely":  ("🥺", "lonely",  "waiting for boss. patiently"),
+    "curious": ("👀", "curious", "found a shiny thing"),
+    "goofy":   ("🤪", "goofy",   "being chaotic. mostly"),
+    "chill":   ("🌙", "chill",   "suspiciously calm"),
+    "busy":    ("🧹", "busy",    "on a very important mission"),
 }
 IDLE_MOODS = ("curious", "goofy", "chill", "busy")
 
@@ -69,7 +69,7 @@ class MoodEngine:
         if last_talk and now - last_talk >= self.config.idle_after:
             return "lonely", "it hasn't heard from you in a while"
         # Otherwise drift between idle moods, stable within each 2-hour block.
-        return random.Random(int(now // 7200)).choice(IDLE_MOODS), "just robot things"
+        return random.Random(int(now // 7200)).choice(IDLE_MOODS), "just gremlin things"
 
     async def refresh(self, force: bool = False):
         s = self.walle.store.state
@@ -101,7 +101,7 @@ class MoodEngine:
             recent = self.walle.store.state.mood_text
             prompt = (
                 f"Write your Discord custom status. Your mood right now: {label}. "
-                f"Under {MAX_STATUS_CHARS - 4} characters, lowercase, playful, like a tiny robot diary entry "
+                f"Under {MAX_STATUS_CHARS - 4} characters, lowercase, playful, like a tiny alien gremlin's diary entry "
                 "(e.g. what you're up to). No emoji, no quotes, no hashtags."
                 + (f" Don't reuse this previous status: {recent}" if recent else "")
             )

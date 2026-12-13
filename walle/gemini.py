@@ -328,7 +328,7 @@ class GeminiVoice:
         self._tts_client = None
 
 
-# Robot noises / sound effects are never wanted: strip *asterisk actions* and onomatopoeia.
+# Creature noises / sound effects are never wanted: strip *asterisk actions* and onomatopoeia.
 _ASTERISKS = re.compile(r"\*[^*\n]{0,60}\*")
 _NOISES = re.compile(
     r"\b(?:beep+|boop+|bzz+t?|bzt+|whirr+|whir+|bleep+|blip+|bloop+|zzz+t|zap+|clank+|clunk+|"
