@@ -215,3 +215,7 @@ July notices the date (in the owner's time zone, `OWNER_TZ`) and gets festive. E
 - **Bananas:** a harvest during an event gets a flavour line (like "bananas taste better with christmas breeze") and +25% points. Plain seasons only add flavour.
 - **Greeting:** once per event per year, between 09:00 and 21:00 their time, July DMs a short greeting. It is remembered in the `walle_seasons` collection, so redeploys never repeat it.
 - **Dates:** fixed dates plus a computed Easter and US Thanksgiving. Lunar New Year, Eid, Diwali and Hanukkah come from a table for 2026-2030 in `seasons.py` (windows of several days, so a day's difference doesn't matter). After 2030 those events stay quiet until the table is extended.
+
+### Full assistant
+
+July answers anything (explanations, code, writing, Roblox, planning, advice, brainstorming), not only bot tasks, and suggests new ideas without being asked. Replies are short for chit-chat and up to `WALLE_CHAT_REPLY_CHARS` (default 1500) for real questions, with code kept in code blocks exactly as written. He can't browse the web, so recent facts may be out of date.

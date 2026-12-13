@@ -88,7 +88,8 @@ class GeminiVoice:
             self.client = genai.Client(api_key=self._api_key)
             self._closed = False
 
-    async def _ask(self, model: str, contents, max_tokens: int, temperature: float, tools=None):
+    async def _ask(self, model: str, contents, max_tokens: int, temperature: float, tools=None, max_chars: int | None = None):
+        max_chars = max_chars or self.max_chars
         self._ensure_client()
         response = await asyncio.wait_for(
             self.client.aio.models.generate_content(
@@ -96,7 +97,7 @@ class GeminiVoice:
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=(
-                        f"{self.system_instruction}\n\nHARD LIMIT: every reply must be under {self.max_chars} characters."
+                        f"{self.system_instruction}\n\nHARD LIMIT: every reply must be under {max_chars} characters."
                     ),
                     max_output_tokens=max_tokens,
                     temperature=temperature,
@@ -105,15 +106,15 @@ class GeminiVoice:
                     automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True) if tools else None,
                 ),
             ),
-            timeout=30 if tools else 20,
+            timeout=(45 if tools else 35) if max_chars > 600 else (30 if tools else 20),
         )
         if tools:
             calls = response.function_calls or []
             if calls:
                 return ToolTurn([(c.name, dict(c.args or {})) for c in calls], response.candidates[0].content)
-        return clean(response.text, self.max_chars)
+        return clean(response.text, max_chars)
 
-    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None, urgent: bool = False):
+    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None, urgent: bool = False, max_chars: int | None = None):
         """A line of text, or a ToolTurn when `tools` were given and the model wants to call one. None if no tier answered."""
         # Thinking models spend output tokens on reasoning; too small a cap leaves an empty answer.
         max_tokens = max(max_tokens, 256)
@@ -132,7 +133,7 @@ class GeminiVoice:
                 self._last_call = time.monotonic()
                 self._calls_today += 1
                 try:
-                    line = await self._ask(model, contents, max_tokens, temperature, tools)
+                    line = await self._ask(model, contents, max_tokens, temperature, tools, max_chars)
                 except errors.APIError as exc:
                     code = exc.code or 0
                     detail = " ".join(str(getattr(exc, "message", "") or "").split())[:200]
@@ -141,7 +142,7 @@ class GeminiVoice:
                         # instead of shutting the model off for an hour.
                         log.warning("Gemini tier %s (%s) rejected the tool list (HTTP 400: %s); answering without tools", tier, model, detail)
                         try:
-                            line = await self._ask(model, contents, max_tokens, temperature, None)
+                            line = await self._ask(model, contents, max_tokens, temperature, None, max_chars)
                         except Exception:
                             line = None
                         if line:
@@ -193,13 +194,25 @@ def strip_noises(text: str) -> str:
     return re.sub(r"\s+([,.!?…])", r"\1", text).strip(" ,-—")
 
 
+def _tidy(text: str) -> str:
+    """strip_noises everywhere except inside ``` code blocks, whose spacing and symbols must stay exact."""
+    parts = text.split("```")
+    for i in range(0, len(parts), 2):
+        parts[i] = strip_noises(parts[i]) if parts[i].strip() else parts[i]
+    return "```".join(parts)
+
+
 def clean(text, max_chars: int = 400) -> str | None:
     if not text:
         return None
-    text = strip_noises(text.strip()).strip('"').strip()
+    text = _tidy(text.strip()).strip('"').strip()
     for prefix in ("July:", "july:", "JULY:", "R2-B0:", "R2B0:", "r2-b0:", "UNIT-7:", "Unit-7:", "UNIT7:", "WALL-E:", "Wall-E:", "WALLE:"):
         if text.startswith(prefix):
             text = text[len(prefix):].strip().strip('"').strip()
     if len(text) > max_chars:
-        text = text[: max_chars - 1].rsplit(" ", 1)[0].rstrip() + "…"
+        cut = text[: max_chars - 1]
+        text = (cut.rsplit("\n", 1)[0] if "\n" in cut[max_chars // 2:] else cut.rsplit(" ", 1)[0]).rstrip()
+        if text.count("```") % 2:  # don't leave a code block open
+            text += "\n```"
+        text += "…"
     return text or None

@@ -593,7 +593,7 @@ class WallE:
         if not self.voice.available():
             return None
         if message is None:
-            return await self.voice.generate(contents, max_tokens=300, temperature=0.9, urgent=True)
+            return await self.voice.generate(contents, max_tokens=1200, temperature=0.9, urgent=True, max_chars=self.config.chat_reply_chars)
         return await self._converse_with_tools(contents, message, usable_images or [], assets)
 
     async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True,
@@ -604,10 +604,11 @@ class WallE:
         for round_number in range(MAX_TOOL_ROUNDS + 1):
             allow_tools = round_number < MAX_TOOL_ROUNDS
             result = await self.voice.generate(
-                contents, max_tokens=300, temperature=0.9, tools=declared if allow_tools else None, urgent=True
+                contents, max_tokens=1200, temperature=0.9, tools=declared if allow_tools else None, urgent=True,
+                max_chars=self.config.chat_reply_chars,
             )
             if not isinstance(result, ToolTurn):
-                return result or (" ".join(summaries)[: self.config.max_reply_chars] or None)
+                return result or (" ".join(summaries)[: self.config.chat_reply_chars] or None)
             responses = []
             for name, args in result.calls:
                 try:
@@ -623,7 +624,7 @@ class WallE:
                 summaries.append(str(outcome.get("summary", "")))
                 responses.append(types.Part.from_function_response(name=name, response=outcome))
             contents = contents + [result.content, types.Content(role="user", parts=responses)]
-        return " ".join(summaries)[: self.config.max_reply_chars] or None
+        return " ".join(summaries)[: self.config.chat_reply_chars] or None
 
     async def _memory_tool(self, name: str, args: dict) -> dict:
         if name == "remember":
