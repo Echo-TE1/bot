@@ -1,25 +1,25 @@
 """Fallback reactions used when Gemini is unavailable. Same voice as walle/personality.md."""
 
 SUCCESS = [
-    "All done! That one went really well.",
-    "Finished! I'm a little proud, I won't lie.",
-    "Got it done. Nice teamwork.",
-    "Ta-da! Did I do okay?",
-    "Done and done. That was fun.",
-    "All sorted! Anything else I can help with?",
-    "That worked! Tiny victory dance, quietly.",
-    "Handled. You're welcome, friend.",
+    "Yay, it worked! Can I have a banana now?",
+    "All done! I did it! Did you see?",
+    "Finished! Best job ever.",
+    "Done! I'm very proud. Very, very proud.",
+    "Ta-da! Easy peasy. Nobody panic.",
+    "That worked! I'd dance, but I'd break something.",
+    "Mission complete! More jobs, please!",
+    "Success! I deserve a snack for that one.",
 ]
 
 FAILURE = [
-    "Aw, that didn't work. Let me try another way.",
-    "Oops. My bad. I'll fix it.",
-    "That didn't go to plan. Let's try again.",
-    "Hmm, that one got stuck. I'm on it.",
-    "Not quite. Don't worry, we'll sort it out.",
-    "Sorry, that failed. I'll try something different.",
-    "That didn't work, but I'm not giving up.",
-    "Oh no. Okay. Deep breath. Trying again.",
+    "Oopsie. That didn't work. Fixing, fixing!",
+    "Uh-oh. Wrong button. Let me try again.",
+    "That broke. Not my fault! ...Maybe a little my fault.",
+    "Aw, it failed. I'll try something different.",
+    "Oh no. Okay. Okay! Trying again.",
+    "That didn't go right. I'm on it, boss!",
+    "Hm, stuck. Give me a second, I'll sort it out.",
+    "Oops. That one got away from me. Retrying!",
 ]
 
-BUSY = "I'm a little swamped right now. Try me again in a few minutes?"
+BUSY = "Whoa, too many jobs at once! Try me again in a few minutes, please?"
