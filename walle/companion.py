@@ -593,7 +593,7 @@ class WallE:
         if not self.voice.available():
             return None
         if message is None:
-            return await self.voice.generate(contents, max_tokens=300, temperature=0.9)
+            return await self.voice.generate(contents, max_tokens=300, temperature=0.9, urgent=True)
         return await self._converse_with_tools(contents, message, usable_images or [], assets)
 
     async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True,
@@ -604,7 +604,7 @@ class WallE:
         for round_number in range(MAX_TOOL_ROUNDS + 1):
             allow_tools = round_number < MAX_TOOL_ROUNDS
             result = await self.voice.generate(
-                contents, max_tokens=300, temperature=0.9, tools=declared if allow_tools else None
+                contents, max_tokens=300, temperature=0.9, tools=declared if allow_tools else None, urgent=True
             )
             if not isinstance(result, ToolTurn):
                 return result or (" ".join(summaries)[: self.config.max_reply_chars] or None)
@@ -722,8 +722,13 @@ class WallE:
         """Live numbers from the bot's database (uploads, moderation queue, ...), if main.py provided them."""
         if not self.context_provider:
             return None
+        cached = getattr(self, "_facts_cache", None)
+        if cached and time.monotonic() - cached[0] < 20:  # a 20 second old snapshot is fine for chat
+            return cached[1]
         try:
-            return await asyncio.wait_for(self.context_provider(), timeout=5)
+            facts = await asyncio.wait_for(self.context_provider(), timeout=3)
+            self._facts_cache = (time.monotonic(), facts)
+            return facts
         except Exception as exc:
             log.warning("Could not gather live bot data (%s)", type(exc).__name__)
             return None

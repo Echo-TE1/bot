@@ -714,16 +714,19 @@ async def bot_facts() -> str:
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     group = {"group_id": GROUP}
     waiting_filter = {**group, "status": {"$nin": ["Approved", "Rejected", "Archived"]}}
-    total = await assets.count_documents(group)
-    approved = await assets.count_documents({**group, "status": "Approved"})
-    rejected = await assets.count_documents({**group, "status": "Rejected"})
-    waiting = [r async for r in assets.find(waiting_filter).limit(5)]
-    waiting_count = await assets.count_documents(waiting_filter)
-    uploading = [j async for j in jobs.find({"state": "pending"}).limit(5)]
-    uploading_count = await jobs.count_documents({"state": "pending"})
-    failed = await jobs.count_documents({"result": "failed"})
-    recent = [r async for r in assets.find(group).sort("_id", -1).limit(5)]
-    used = ((await db.usage.find_one({"_id": month})) or {}).get("bytes", 0)
+    (total, approved, rejected, waiting, waiting_count, uploading, uploading_count, failed, recent, usage) = await asyncio.gather(
+        assets.count_documents(group),
+        assets.count_documents({**group, "status": "Approved"}),
+        assets.count_documents({**group, "status": "Rejected"}),
+        assets.find(waiting_filter).limit(5).to_list(5),
+        assets.count_documents(waiting_filter),
+        jobs.find({"state": "pending"}).limit(5).to_list(5),
+        jobs.count_documents({"state": "pending"}),
+        jobs.count_documents({"result": "failed"}),
+        assets.find(group).sort("_id", -1).limit(5).to_list(5),
+        db.usage.find_one({"_id": month}),
+    )
+    used = (usage or {}).get("bytes", 0)
 
     def names(rows, key="name"):
         return ", ".join(str(r.get(key, "?"))[:40] for r in rows) or "none"

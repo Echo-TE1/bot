@@ -113,7 +113,7 @@ class GeminiVoice:
                 return ToolTurn([(c.name, dict(c.args or {})) for c in calls], response.candidates[0].content)
         return clean(response.text, self.max_chars)
 
-    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None):
+    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None, urgent: bool = False):
         """A line of text, or a ToolTurn when `tools` were given and the model wants to call one. None if no tier answered."""
         # Thinking models spend output tokens on reasoning; too small a cap leaves an empty answer.
         max_tokens = max(max_tokens, 256)
@@ -122,7 +122,7 @@ class GeminiVoice:
                 log.info("Gemini skipped: every tier is cooling down or the daily limit is reached")
                 return None
             wait = self.min_interval - (time.monotonic() - self._last_call)
-            if wait > 0:
+            if wait > 0 and not urgent:  # chat replies never wait; only background lines (mood, status) are spaced out
                 await asyncio.sleep(wait)
             for tier, model in enumerate(self.models, 1):
                 if not self.tier_available(model):
