@@ -592,7 +592,7 @@ class WallE:
         return {"ok": False, "summary": "Unknown tool."}
 
     async def _reminder_loop(self):
-        """Deliver reminders when they're due: a DM, plus out loud if the owner is in the voice channel."""
+        """Deliver reminders when they're due: a DM."""
         while True:
             try:
                 await asyncio.sleep(15)
