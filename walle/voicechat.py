@@ -25,6 +25,29 @@ OGG_LOW_LATENCY = "-page_duration 20000 -flush_packets 1"  # ffmpeg otherwise ho
 PREBUFFER_SECONDS = 0.4  # start playing once this much audio has arrived, so it doesn't stutter
 
 
+_dave_patched = False
+
+
+def install_dave_diagnostics():
+    """discord.py swallows errors while joining the end-to-end encryption group (it just restarts the handshake,
+    silently). Log them, so a handshake that never completes shows up with its real reason."""
+    global _dave_patched
+    if _dave_patched:
+        return
+    _dave_patched = True
+    try:
+        from discord.voice_state import VoiceConnectionState
+        original = VoiceConnectionState._recover_from_invalid_commit
+
+        async def recover(self, transition_id):
+            log.warning("DAVE handshake failed for transition %s; restarting it", transition_id, exc_info=True)
+            return await original(self, transition_id)
+
+        VoiceConnectionState._recover_from_invalid_commit = recover
+    except Exception:
+        log.warning("Could not install the DAVE diagnostics", exc_info=True)
+
+
 class _OpusSource(discord.FFmpegOpusAudio):
     """FFmpegOpusAudio that doesn't send the Ogg stream's OpusHead/OpusTags header packets as if they were audio."""
 
@@ -79,6 +102,7 @@ def _ffmpeg() -> str:
 
 class VoicePresence:
     def __init__(self, walle):
+        install_dave_diagnostics()
         self.walle = walle
         self.bot = walle.bot
         self._task: asyncio.Task | None = None
