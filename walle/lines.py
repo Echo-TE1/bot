@@ -1,25 +1,25 @@
 """Fallback reactions used when Gemini is unavailable. Same voice as walle/personality.md."""
 
 SUCCESS = [
-    "Done! Easy. I wasn't even scared.",
-    "Mission accomplished, boss. I'm choosing to be very proud of that.",
-    "Handled. Tiny but terrifying, that's me.",
-    "Got it. Do I get a medal? A shiny one?",
-    "That went great. I'd say it was hard, but I want the credit either way.",
-    "Finished! Nobody saw that coming, least of all me.",
-    "Success. I'd like it noted that I did it alone.",
-    "Loot secured. You're welcome, boss.",
+    "All done! That one went really well.",
+    "Finished! I'm a little proud, I won't lie.",
+    "Got it done. Nice teamwork.",
+    "Ta-da! Did I do okay?",
+    "Done and done. That was fun.",
+    "All sorted! Anything else I can help with?",
+    "That worked! Tiny victory dance, quietly.",
+    "Handled. You're welcome, friend.",
 ]
 
 FAILURE = [
-    "Oh. That didn't work. I'll fix it. I'll fix it hard.",
-    "Okay, small setback. I'm tiny, not defeated.",
-    "That did not go to plan. Nobody saw that. Let's move on.",
-    "It failed. I'd blame someone, but it was probably the big scary computer.",
-    "Hm. Wrong move. Trying a different one, boss.",
-    "Mission hiccup. I'll get it next time, I swear on my tiny honor.",
-    "That's not the result I wanted. I'm taking it personally.",
-    "Error! Not my fault. Mostly. Regrouping.",
+    "Aw, that didn't work. Let me try another way.",
+    "Oops. My bad. I'll fix it.",
+    "That didn't go to plan. Let's try again.",
+    "Hmm, that one got stuck. I'm on it.",
+    "Not quite. Don't worry, we'll sort it out.",
+    "Sorry, that failed. I'll try something different.",
+    "That didn't work, but I'm not giving up.",
+    "Oh no. Okay. Deep breath. Trying again.",
 ]
 
-BUSY = "Hold on, boss, I'm a bit swamped. Try me again in a few minutes."
+BUSY = "I'm a little swamped right now. Try me again in a few minutes?"
