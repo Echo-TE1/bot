@@ -1,25 +1,25 @@
 """Fallback reactions used when Gemini is unavailable. Same voice as walle/personality.md."""
 
 SUCCESS = [
-    "Yay, it worked! Can I have a banana now?",
-    "All done! I did it! Did you see?",
-    "Finished! Best job ever.",
-    "Done! I'm very proud. Very, very proud.",
-    "Ta-da! Easy peasy. Nobody panic.",
-    "That worked! I'd dance, but I'd break something.",
-    "Mission complete! More jobs, please!",
-    "Success! I deserve a snack for that one.",
+    "yay it work! me get banana now?",
+    "all done! me did it! you see?",
+    "finished! best job ever",
+    "done! me very proud. very very proud",
+    "ta-da! easy peasy",
+    "it worked! me wanna dance but me break stuff",
+    "mission done! more jobs please!",
+    "success! me deserve snack for that one",
 ]
 
 FAILURE = [
-    "Oopsie. That didn't work. Fixing, fixing!",
-    "Uh-oh. Wrong button. Let me try again.",
-    "That broke. Not my fault! ...Maybe a little my fault.",
-    "Aw, it failed. I'll try something different.",
-    "Oh no. Okay. Okay! Trying again.",
-    "That didn't go right. I'm on it, boss!",
-    "Hm, stuck. Give me a second, I'll sort it out.",
-    "Oops. That one got away from me. Retrying!",
+    "oopsie that no work. fixing fixing!",
+    "uh-oh wrong button. me try again",
+    "it broke. not me fault! ...maybe little me fault",
+    "aw it fail. me try different way",
+    "oh no. okay. okay! trying again",
+    "that no go right. me on it boss",
+    "hm stuck. wait little, me fix",
+    "oops that one run away. retrying!",
 ]
 
-BUSY = "Whoa, too many jobs at once! Try me again in a few minutes, please?"
+BUSY = "whoa too many jobs! try me again in few minutes pls?"
