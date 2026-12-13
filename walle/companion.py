@@ -76,6 +76,28 @@ def human_duration(seconds: float) -> str:
     return f"{hours // 24} days"
 
 
+
+_TOOL_KEYS = {"asset_ids", "name", "kind", "count", "fact", "about", "user", "reason", "channel", "text", "when", "minutes", "access", "title"}
+
+
+def _strip_tool_json(text: str) -> tuple[str, bool]:
+    """Remove a JSON object the model typed as text (like {"asset_ids": [...]}). Returns (remaining text, whether one was found)."""
+    import json
+    import re
+    found = False
+    out = text
+    for m in list(re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```|(\{[^{}]*\})", text, re.S)):
+        blob = m.group(1) or m.group(2)
+        try:
+            data = json.loads(blob)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data and set(data) <= _TOOL_KEYS:
+            out = out.replace(m.group(0), "", 1)
+            found = True
+    return (re.sub(r"\n{3,}", "\n\n", out).strip(), found)
+
+
 class WallE:
     def __init__(self, bot: discord.Client, db, owner_id: int, config: WallEConfig | None = None):
         self.bot = bot
@@ -608,6 +630,21 @@ class WallE:
                 max_chars=self.config.chat_reply_chars,
             )
             if not isinstance(result, ToolTurn):
+                if isinstance(result, str) and allow_tools and not summaries:
+                    rest, stray = _strip_tool_json(result)
+                    if stray:
+                        # The model typed a tool call as text instead of making it. Ask once more to make it properly.
+                        log.warning("The AI wrote a tool call as text (%s); asking it to make the call", result[:80].replace("\n", " "))
+                        contents = contents + [
+                            types.Content(role="model", parts=[types.Part.from_text(text=rest or "ok")]),
+                            types.Content(role="user", parts=[types.Part.from_text(text=(
+                                "[System: you typed a tool call as text, so nothing happened. Actually call the tool now, with the right name "
+                                "and arguments. Do not write JSON in your reply.]"))]),
+                        ]
+                        continue
+                    result = rest
+                elif isinstance(result, str):
+                    result = _strip_tool_json(result)[0]
                 return result or (" ".join(summaries)[: self.config.chat_reply_chars] or None)
             responses = []
             for name, args in result.calls:
