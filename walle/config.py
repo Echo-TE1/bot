@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import timedelta, timezone
 from pathlib import Path
 
-from .gemini import DEFAULT_TTS_MODEL
 
 DEFAULT_PERSONALITY_FILE = Path(__file__).with_name("personality.md")
 
@@ -71,11 +70,6 @@ class WallEConfig:
     mood_refresh: float         # regenerate the status text at least this often (seconds)
     mood_min_change: float      # never change the status more often than this (seconds)
     voice_channel_id: int       # voice channel July stays in and greets the owner in (0 = off)
-    voice_greet_cooldown: float # minimum seconds between two spoken greetings
-    tts_model: str              # Gemini text-to-speech model
-    tts_voice: str              # Gemini prebuilt voice name
-    tts_provider: str           # "auto" (Gemini, then the free Edge voice), "gemini" or "edge"
-    edge_voice: str             # Edge neural voice used by the backup
 
     @classmethod
     def from_env(cls) -> "WallEConfig":
@@ -109,9 +103,4 @@ class WallEConfig:
             mood_refresh=_num("WALLE_MOOD_REFRESH_SECONDS", 7200),
             mood_min_change=_num("WALLE_MOOD_MIN_CHANGE_SECONDS", 600),
             voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 1581217241834463242),
-            voice_greet_cooldown=_num("WALLE_VOICE_GREET_COOLDOWN_SECONDS", 600),
-            tts_model=os.getenv("WALLE_TTS_MODEL", "").strip() or DEFAULT_TTS_MODEL,
-            tts_voice=os.getenv("WALLE_TTS_VOICE", "").strip() or "Puck",
-            tts_provider=(os.getenv("WALLE_TTS_PROVIDER", "").strip().lower() or "auto"),
-            edge_voice=os.getenv("WALLE_EDGE_VOICE", "").strip() or "en-US-AriaNeural",
         )

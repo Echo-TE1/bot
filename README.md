@@ -156,7 +156,7 @@ Settings: `CRASH_ALERTS` (default `true`), `ALERT_MIN_GAP_SECONDS`, `ALERT_MAX_P
 
 ## Voice channel
 
-July joins the voice (or stage) channel in `WALLE_VOICE_CHANNEL_ID` (default `1581217241834463242`; set it to `0` to turn voice off), stays there (it rejoins within about 30 seconds if disconnected or after a restart) and, when the owner joins, says a short in-character greeting out loud. The greeting is written by the AI and spoken with Gemini text-to-speech (`WALLE_TTS_MODEL`, `WALLE_TTS_VOICE`); at most one per `WALLE_VOICE_GREET_COOLDOWN_SECONDS` (default 600). The bot needs the Connect and Speak permissions in that channel. It needs `PyNaCl`, `davey` and `imageio-ffmpeg` (in `requirements.txt`; the last one ships its own ffmpeg, so nothing has to be installed on the server). It stays in the channel only while the service is awake, so keep the `/health` pinger running. If joining fails, the reason is logged and it retries with a growing delay without affecting anything else.
+July joins the voice (or stage) channel in `WALLE_VOICE_CHANNEL_ID` (default `1581217241834463242`; set it to `0` to turn voice off) and stays there, silent: he doesn't speak or listen. He rejoins within about 30 seconds if he's disconnected or after a restart. The bot needs the View Channel and Connect permissions in that channel, and `PyNaCl` and `davey` (in `requirements.txt`). He stays in the channel only while the service is awake, so keep the `/health` pinger running. If joining fails, the reason is logged and he retries with a growing delay without affecting anything else. The voice channel's own text chat counts as a private chat: type there and July answers in text.
 
 ## Server management by chat
 
@@ -167,10 +167,6 @@ The owner can ask the AI to manage a server in plain language ("mute alice for a
 - **Permissions:** the bot needs Kick Members, Ban Members, Moderate Members, Manage Channels and Mute Members, and its role must sit above the members it acts on. Without them the AI reports that it lacks permission.
 - Names are matched against the server's members; if several match, the AI asks for the exact name or ID. Each action is recorded in the server's audit log with the owner's name.
 
-### Talking in voice
-
-Typing works as the other half of the conversation: while the owner is in the voice channel, every reply July gives (in DMs, the home channel or the voice channel's own text chat) is also spoken aloud. The voice channel's text chat counts as a private chat: type there and July answers in text and voice. Replies are short and cleaned up for speech (no links, emoji or markdown); at most two lines wait to be spoken, extra ones are dropped. July cannot hear voice yet: Discord now end-to-end encrypts voice (DAVE) and the receive extension for discord.py does not decrypt that, and decoding incoming audio needs a system Opus library that Render does not provide.
-
 ### Upload confirmation
 
 Uploads asked for in chat (the phrases above, or through the AI) no longer go straight to Roblox: July replies with a preview (the picture, names, kind and requested access) and an **Upload** button. Only the two allowed users can press it, and nothing is sent until they do; the request expires after 60 seconds. The slash commands (`/image`, `/decals`) still upload immediately.
@@ -179,17 +175,13 @@ Uploads asked for in chat (the phrases above, or through the AI) no longer go st
 
 Every WARNING and ERROR line that goes to Render's log is also posted in channel `LOG_CHANNEL_ID` (default `1581291084624175164`, `0` turns it off), with the instance ID underneath. Lines are batched (one message per ~8 seconds at most), identical repeats are merged ("x3"), lines logged before login are sent once the bot is ready, and if Discord can't be reached they are kept (up to 200) and retried. Discord rate-limit warnings are left out, and sending never logs back into the channel. The bot needs View Channel and Send Messages there. The full log, including INFO lines, stays in Render.
 
-### Which voice speaks
-
-`WALLE_TTS_PROVIDER` (default `auto`) tries Gemini speech first; when Gemini refuses (for example the free-tier quota is used up, HTTP 429) or fails, it speaks with a free Microsoft Edge neural voice through the `edge-tts` package instead, so no API key or billing is needed (`WALLE_EDGE_VOICE`, default `en-US-AriaNeural`). A model that returns 429 is skipped until Gemini says it can be used again; other speech models are tried meanwhile. Set `gemini` or `edge` to force one voice. The Edge endpoint is unofficial and could change or block a host; Gemini remains the better-sounding option if you have billing enabled on your key.
-
 ### Audio uploads
 
 `/audio` uploads an MP3, OGG, WAV or FLAC (up to 20 MB; Roblox also limits audio to 7 minutes) to the group. In chat, attach the file and say "upload this song as Boom" (or ask the AI); it shows the same Upload button first. Audio assets have no picture card.
 
 ### Memory and reminders
 
-The AI keeps short notes about you (ask it to "remember ..." or "forget ...") and sets reminders ("remind me in 20 minutes to ..."). Both are stored in MongoDB (`walle_memory`, `walle_reminders`) and survive restarts. Reminders arrive by DM, and are spoken if you're in the voice channel; one that came due while the bot was offline is sent when it returns. Up to 60 notes and 40 pending reminders. `WALLE_HISTORY_TURNS` (default 20) sets how many recent turns the AI sees.
+The AI keeps short notes about you (ask it to "remember ..." or "forget ...") and sets reminders ("remind me in 20 minutes to ..."). Both are stored in MongoDB (`walle_memory`, `walle_reminders`) and survive restarts. Reminders arrive by DM; one that came due while the bot was offline is sent when it returns. Up to 60 notes and 40 pending reminders. `WALLE_HISTORY_TURNS` (default 20) sets how many recent turns the AI sees.
 
 ### Deleting assets
 

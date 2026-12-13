@@ -150,10 +150,6 @@ class WallE:
                 await self._safely(self.on_owner_presence(after.status))
 
         @bot.event
-        async def on_voice_state_update(member, before, after):
-            await self._safely(self.voice_presence.on_state(member, before, after))
-
-        @bot.event
         async def on_message(message: discord.Message):
             if message.author.bot or message.author.id != self.owner_id:
                 return  # only the owner can talk to July
@@ -446,7 +442,6 @@ class WallE:
         in_dm = message.guild is None
         in_voice_chat = self.voice_presence.is_voice_chat(message.channel.id)
         plain = in_dm or self.is_home(message.channel.id) or in_voice_chat  # no threaded reply needed in a 1:1 space
-        spoken = in_voice_chat or self.voice_presence.owner_in_channel()  # they're with me in voice: answer out loud too
         if in_dm:
             where = "in your DMs"
         elif self.is_home(message.channel.id):
@@ -469,8 +464,6 @@ class WallE:
                     return
                 await self._deliver(line, message.channel, reference=None if plain else message, remember=False)
                 return
-            if spoken:  # start the speech request first so it runs while the text is being sent and saved
-                self.voice_presence.say_soon(line)
             await self._deliver(line, message.channel, reference=None if plain else message)
         finally:
             await self._flush_after(message.id)  # asset cards the AI asked for follow its comment
@@ -514,9 +507,6 @@ class WallE:
                 )
             if pictures:
                 notes.append("They attached picture(s); you can see them below.")
-            if self.voice_presence.owner_in_channel():
-                notes.append("They're in your voice channel with you, and your reply will be spoken aloud: keep it short, "
-                             "natural to say, with no lists, links or emoji.")
             greeting_ok = now - s.last_greeting_at >= self.config.greeting_cooldown
             self._fold_greeting = False
             if (s.greeting_pending and greeting_ok) or cancelled_kind == "return":
@@ -618,7 +608,6 @@ class WallE:
         line = f"⏰ Reminder: {item['text']}"
         if late > 300:
             line += f" (that was due {human_duration(late)} ago, I was offline)"
-        spoken = f"Reminder: {item['text']}"
         target = self._dm
         if target is None:
             target = await self._home_channel(self.config.home_channel_id) if self.config.home_channel_id else None
@@ -627,8 +616,6 @@ class WallE:
                 await target.send(line[:1900], allowed_mentions=discord.AllowedMentions.none())
             except discord.HTTPException:
                 log.warning("Could not deliver a reminder (%s)", item["text"][:40])
-        if self.voice_presence.owner_in_channel():
-            self.voice_presence.say_soon(spoken)
 
     def _busy_line(self) -> str | None:
         now = time.time()
