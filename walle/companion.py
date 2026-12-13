@@ -37,6 +37,8 @@ GREETING_TTL = 6 * 3600     # a pending welcome-back expires if nobody triggers 
 MAX_VISION_IMAGES = 4       # pictures per message the AI looks at
 MAX_VISION_BYTES = 8_000_000  # larger attachments are skipped
 VISION_SIDE = 1280          # pictures are shrunk to this many pixels on the long side before going to Gemini
+GUEST_NOTE = ("This is a different trusted user in their own DMs, not your owner. You know nothing about their life and you never share "
+              "anything about your owner. You can only help them with the group's Roblox assets: upload, show, archive and restore.")
 RECENT_IMAGE_TTL = 1800     # "upload that" still finds a picture sent up to 30 minutes ago
 MAX_TOOL_ROUNDS = 2
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
@@ -100,6 +102,8 @@ class WallE:
         self.context_provider = None  # async () -> str with live bot data (set by main.py)
         self.tool_handler = None  # async (message, name, args, images) -> dict: runs the AI's upload/show tools (set by main.py)
         self._recent_images: list[tuple[float, discord.Attachment]] = []  # pictures the owner sent lately, for "upload that"
+        self.guest_ids: frozenset = frozenset()  # other trusted users: in their own DMs they get asset help only (set by main.py)
+        self._guest_chat: dict[int, dict] = {}   # their short, in-memory chat so follow-ups work; never saved
         self._after_reply: dict[int, list] = {}  # message id -> coroutine functions to run once the reply is out
         self.action_handler = None  # async (message) -> bool: uploads/shows assets from plain-language requests (set by main.py)
 
@@ -151,8 +155,12 @@ class WallE:
 
         @bot.event
         async def on_message(message: discord.Message):
-            if message.author.bot or message.author.id != self.owner_id:
-                return  # only the owner can talk to July
+            if message.author.bot:
+                return
+            if message.author.id != self.owner_id:
+                if message.guild is None and message.author.id in self.guest_ids:
+                    await self._safely(self.on_guest_message(message))
+                return  # nobody else can talk to July
             if (message.guild is None or self.is_home(message.channel.id) or self._is_addressed_in_server(message)
                     or self.voice_presence.is_voice_chat(message.channel.id)):
                 await self._safely(self.on_owner_message(message))
@@ -423,6 +431,42 @@ class WallE:
         ref = message.reference
         return bool(ref and isinstance(ref.resolved, discord.Message) and ref.resolved.author.id == self.bot.user.id)
 
+    async def on_guest_message(self, message: discord.Message):
+        """Another trusted user DMed July: help with the group's assets (upload, show, archive, restore) and nothing else.
+
+        Their chat lives in memory only for a while, and none of the owner's history, notes or reminders is used."""
+        if self.action_handler is not None:
+            try:
+                if await self.action_handler(message):
+                    return
+            except Exception:
+                log.warning("Chat action failed", exc_info=True)
+        text = self._message_text(message)
+        if not text or not self.voice.available():
+            return
+        usable = self._image_attachments(message)
+        pictures = await self._read_images(usable)
+        now = time.time()
+        chat = self._guest_chat.get(message.author.id)
+        if not chat or now - chat["at"] > 1800:
+            chat = {"at": now, "turns": []}
+        wrapped = self._wrap(GUEST_NOTE, message=text, facts=await self._facts(), guest=True)
+        contents = [types.Content(role=role, parts=[types.Part(text=turn)]) for role, turn in chat["turns"]]
+        contents.append(types.Content(role="user", parts=[types.Part(text=wrapped)]))
+        if pictures:
+            contents[-1].parts.extend(types.Part.from_bytes(data=data, mime_type=mime) for mime, data in pictures)
+        try:
+            async with message.channel.typing():
+                line = await self._converse_with_tools(contents, message, usable, True, guest=True)
+            line = line or self._busy_line()
+            if line:
+                await self._deliver(line, message.channel, remember=False)
+                chat["turns"] = (chat["turns"] + [("user", text[:800]), ("model", line)])[-8:]
+                chat["at"] = now
+                self._guest_chat[message.author.id] = chat
+        finally:
+            await self._flush_after(message.id)
+
     async def on_owner_message(self, message: discord.Message):
         """Owner DMed July, or mentioned/replied to it in a server."""
         if self.action_handler is not None and (message.guild is None or self.is_home(message.channel.id)):
@@ -534,9 +578,10 @@ class WallE:
             return await self.voice.generate(contents, max_tokens=300, temperature=0.9)
         return await self._converse_with_tools(contents, message, usable_images or [], assets)
 
-    async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True) -> str | None:
+    async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True,
+                                   guest: bool = False) -> str | None:
         """Let the AI answer, run any tools it asks for, then let it say how it went."""
-        declared = tools.declarations(assets=assets, server=self.tool_handler is not None, memory=True)
+        declared = tools.declarations(assets=assets, server=self.tool_handler is not None and not guest, memory=not guest)
         summaries: list[str] = []
         for round_number in range(MAX_TOOL_ROUNDS + 1):
             allow_tools = round_number < MAX_TOOL_ROUNDS
@@ -548,7 +593,9 @@ class WallE:
             responses = []
             for name, args in result.calls:
                 try:
-                    if name in tools.MEMORY_TOOLS:
+                    if guest and name not in (tools.UPLOAD, tools.SHOW, tools.DELETE, tools.RESTORE):
+                        outcome = {"ok": False, "summary": "That isn't something I can do for you."}
+                    elif name in tools.MEMORY_TOOLS:
                         outcome = await self._memory_tool(name, args)
                     else:
                         outcome = await self.tool_handler(message, name, args, images)
@@ -674,7 +721,7 @@ class WallE:
 
     # --- helpers ---------------------------------------------------------------
 
-    def _wrap(self, situation: str, message: str | None = None, facts: str | None = None) -> str:
+    def _wrap(self, situation: str, message: str | None = None, facts: str | None = None, guest: bool = False) -> str:
         """Add time-of-day and anti-repetition context to a prompt."""
         try:
             clock = datetime.now(OWNER_TZ).strftime("%A %Y-%m-%d %H:%M")
@@ -685,12 +732,14 @@ class WallE:
             parts.append(f"[Owner's local time: {clock}]")
         if situation:
             parts.append(f"[Situation: {situation}]")
-        if self.memory.notes:
+        if guest:
+            pass  # a guest never sees the owner's notes, reminders or recent lines
+        elif self.memory.notes:
             parts.append("[What you remember about the owner (long-term notes; use naturally, don't recite):\n" + self.memory.notes_block() + "]")
-        pending = self.memory.upcoming(OWNER_TZ, 5)
+        pending = [] if guest else self.memory.upcoming(OWNER_TZ, 5)
         if pending:
             parts.append("[Their pending reminders: " + " | ".join(pending) + "]")
-        recent = self.store.state.recent_lines
+        recent = [] if guest else self.store.state.recent_lines
         if recent:
             parts.append("[Lines you said recently; don't reuse their wording: " + " | ".join(recent) + "]")
         if facts:

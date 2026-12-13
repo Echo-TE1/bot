@@ -946,6 +946,7 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
 
 
 walle.tool_handler = walle_tool
+walle.guest_ids = ALLOWED - {OWNER}  # the other trusted user gets asset help in their own DMs
 
 
 # --- Slash commands ------------------------------------------------------------
