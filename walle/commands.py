@@ -1,4 +1,4 @@
-"""R2-B0 slash commands: /ask, /mood, /status, /time."""
+"""July slash commands: /ask, /mood, /status, /time."""
 
 import re
 import time
@@ -14,7 +14,7 @@ from .companion import human_duration
 from .config import OWNER_TZ
 
 WALLE_YELLOW = 0xF2B33D
-FOOTER = "R2-B0"
+FOOTER = "July"
 STARTED = time.time()
 
 ABBREVIATIONS = {
@@ -72,17 +72,17 @@ def card(title: str, description: str = "") -> discord.Embed:
 
 
 def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allowed):
-    """Register R2-B0's commands. `authorized` and `everywhere` come from main.py."""
+    """Register July's commands. `authorized` and `everywhere` come from main.py."""
 
-    @tree.command(name="ask", description="Ask R2-B0 anything")
+    @tree.command(name="ask", description="Ask July anything")
     @everywhere
     @app_commands.describe(question="What do you want to ask?", private="Only you can see the answer")
     async def ask(i: discord.Interaction, question: app_commands.Range[str, 1, 1500], private: bool = False):
         if i.user.id not in allowed:
-            await i.response.send_message(embed=card("Access denied", "R2-B0 only takes assignments from its operators."), ephemeral=True)
+            await i.response.send_message(embed=card("Access denied", "July only takes assignments from its operators."), ephemeral=True)
             return
         if not walle.enabled:
-            await i.response.send_message(embed=card("R2-B0 is offline", "Its brain isn't connected (no Gemini key)."), ephemeral=True)
+            await i.response.send_message(embed=card("July is offline", "Its brain isn't connected (no Gemini key)."), ephemeral=True)
             return
         await i.response.defer(ephemeral=private, thinking=True)
         line = await walle.converse(question, where="through the /ask command")
@@ -92,16 +92,16 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         await i.followup.send(line, ephemeral=private, allowed_mentions=discord.AllowedMentions.none())
         await walle.record(line)
 
-    @tree.command(name="mood", description="Show R2-B0's current mood")
+    @tree.command(name="mood", description="Show July's current mood")
     @everywhere
     async def mood(i: discord.Interaction):
         if not await authorized(i):
             return
         if not walle.mood:
-            await i.followup.send(embed=card("🤖 Mood: unknown", "R2-B0's brain isn't connected."), ephemeral=True)
+            await i.followup.send(embed=card("🐒 Mood: unknown", "July's brain isn't connected."), ephemeral=True)
             return
         m = walle.mood.describe()
-        e = card(f"{m['emoji']} R2-B0 is feeling {m['label']}")
+        e = card(f"{m['emoji']} July is feeling {m['label']}")
         if m["status"]:
             e.add_field(name="Status", value=m["status"], inline=False)
         if m["reason"]:
@@ -110,13 +110,13 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             e.add_field(name="Since", value=f"<t:{int(m['since'])}:R>", inline=False)
         await i.followup.send(embed=e, ephemeral=True)
 
-    @tree.command(name="status", description="Check on R2-B0")
+    @tree.command(name="status", description="Check on July")
     @everywhere
     async def status(i: discord.Interaction):
         if not await authorized(i):
             return
         bot = i.client
-        e = card("🤖 R2-B0 status")
+        e = card("🐒 July status")
         e.add_field(name="Uptime", value=human_duration(time.time() - STARTED))
         e.add_field(name="Ping", value=f"{round(bot.latency * 1000)} ms" if bot.latency == bot.latency else "—")
         e.add_field(name="Servers", value=str(len(bot.guilds)))

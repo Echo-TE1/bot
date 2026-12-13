@@ -1,4 +1,4 @@
-"""R2-B0: a companion personality that lives in the owner's DMs.
+"""July: a companion personality that lives in the owner's DMs.
 
 Signals used (all from Discord's official bot gateway):
   * TYPING_START in the owner's DM (DIRECT_MESSAGE_TYPING intent). Tells us *that*
@@ -111,7 +111,7 @@ class WallE:
 
     @staticmethod
     def intents(config: WallEConfig, base: discord.Intents) -> discord.Intents:
-        """Add the gateway intents R2-B0 needs to the bot's existing intents."""
+        """Add the gateway intents July needs to the bot's existing intents."""
         if not config.enabled:
             return base
         base.dm_messages = True
@@ -131,7 +131,7 @@ class WallE:
 
     def register(self):
         if not self.enabled:
-            log.info("R2-B0 disabled (set GEMINI_API_KEY and WALLE_ENABLED=true to enable)")
+            log.info("July disabled (set GEMINI_API_KEY and WALLE_ENABLED=true to enable)")
             return
         bot = self.bot
 
@@ -156,7 +156,7 @@ class WallE:
         @bot.event
         async def on_message(message: discord.Message):
             if message.author.bot or message.author.id != self.owner_id:
-                return  # only the owner can talk to R2-B0
+                return  # only the owner can talk to July
             if (message.guild is None or self.is_home(message.channel.id) or self._is_addressed_in_server(message)
                     or self.voice_presence.is_voice_chat(message.channel.id)):
                 await self._safely(self.on_owner_message(message))
@@ -184,7 +184,7 @@ class WallE:
                 user = self.bot.get_user(self.owner_id) or await self.bot.fetch_user(self.owner_id)
                 self._dm = user.dm_channel or await user.create_dm()
             except discord.HTTPException:
-                log.warning("R2-B0 could not open the owner's DM channel")
+                log.warning("July could not open the owner's DM channel")
 
     async def close(self):
         if self._reminder_task:
@@ -211,7 +211,7 @@ class WallE:
                 await self.on_owner_presence(member.status)
                 return
         log.warning(
-            "R2-B0: you don't share a server with the bot, so Discord sends no presence updates. "
+            "July: you don't share a server with the bot, so Discord sends no presence updates. "
             "Falling back to DM activity gaps (%ss) to detect new sessions.", int(self.config.activity_gap)
         )
 
@@ -219,7 +219,7 @@ class WallE:
         try:
             await coro
         except Exception:
-            log.exception("R2-B0 handler failed")
+            log.exception("July handler failed")
 
     # --- presence / sessions ----------------------------------------------------
 
@@ -263,7 +263,7 @@ class WallE:
         s.session_started_at = now
         s.greeting_pending = True
         s.away_seconds = away
-        log.info("R2-B0: new session %s after %s away", s.session, human_duration(away))
+        log.info("July: new session %s after %s away", s.session, human_duration(away))
         if self.mood:
             self.mood.nudge()
 
@@ -362,13 +362,13 @@ class WallE:
         except asyncio.CancelledError:
             pass
         except Exception:
-            log.exception("R2-B0 typing reaction failed")
+            log.exception("July typing reaction failed")
 
     # --- messages --------------------------------------------------------------
 
     def _message_text(self, message: discord.Message) -> str:
         text = message.content
-        if self.bot.user:  # drop "@R2-B0" from server mentions
+        if self.bot.user:  # drop "@July" from server mentions
             for token in (f"<@{self.bot.user.id}>", f"<@!{self.bot.user.id}>"):
                 text = text.replace(token, "")
         text = text.strip()
@@ -402,7 +402,7 @@ class WallE:
                 raw = await a.read()
                 image = await asyncio.to_thread(prepare_image, raw)
             except Exception:
-                log.warning("R2-B0 could not read a picture", exc_info=True)
+                log.warning("July could not read a picture", exc_info=True)
                 continue
             if image:
                 out.append(image)
@@ -419,7 +419,7 @@ class WallE:
         return [a for _, a in self._recent_images]
 
     def _is_addressed_in_server(self, message: discord.Message) -> bool:
-        """True if the owner mentioned R2-B0 or replied to one of its messages in a server."""
+        """True if the owner mentioned July or replied to one of its messages in a server."""
         if not self.config.chat_in_servers or self.bot.user is None:
             return False
         if self.bot.user in message.mentions:
@@ -428,7 +428,7 @@ class WallE:
         return bool(ref and isinstance(ref.resolved, discord.Message) and ref.resolved.author.id == self.bot.user.id)
 
     async def on_owner_message(self, message: discord.Message):
-        """Owner DMed R2-B0, or mentioned/replied to it in a server."""
+        """Owner DMed July, or mentioned/replied to it in a server."""
         if self.action_handler is not None and (message.guild is None or self.is_home(message.channel.id)):
             # "upload this as a decal called X" / "show me my last decals": handled without the AI.
             try:
@@ -455,7 +455,7 @@ class WallE:
             where = "in the text chat of your voice channel"
         else:
             where = f"in the #{getattr(message.channel, 'name', 'server')} channel of a server"
-        can_act = self.tool_handler is not None  # server actions anywhere the owner talks to R2-B0; assets only in DMs/home
+        can_act = self.tool_handler is not None  # server actions anywhere the owner talks to July; assets only in DMs/home
         try:
             async with message.channel.typing():
                 line = await self.converse(
@@ -563,7 +563,7 @@ class WallE:
                     else:
                         outcome = await self.tool_handler(message, name, args, images)
                 except Exception:
-                    log.warning("R2-B0 tool %s failed", name, exc_info=True)
+                    log.warning("July tool %s failed", name, exc_info=True)
                     outcome = {"ok": False, "summary": "Something went wrong while doing that."}
                 summaries.append(str(outcome.get("summary", "")))
                 responses.append(types.Part.from_function_response(name=name, response=outcome))
@@ -720,7 +720,7 @@ class WallE:
         try:
             return self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
         except discord.HTTPException:
-            log.warning("R2-B0 cannot access channel %s", channel_id)
+            log.warning("July cannot access channel %s", channel_id)
             return None
 
     async def _send(self, line: str, remember: bool = True, channel_id: int | None = None):
@@ -734,7 +734,7 @@ class WallE:
                 user = self.bot.get_user(self.owner_id) or await self.bot.fetch_user(self.owner_id)
                 channel = self._dm = user.dm_channel or await user.create_dm()
             except discord.HTTPException:
-                log.warning("R2-B0 could not open the owner's DM channel")
+                log.warning("July could not open the owner's DM channel")
                 return False
         return await self._deliver(line, channel, remember=remember)
 
@@ -745,14 +745,14 @@ class WallE:
             else:
                 await channel.send(line, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as exc:
-            log.warning("R2-B0 could not send a message (HTTP %s)", exc.status)
+            log.warning("July could not send a message (HTTP %s)", exc.status)
             return False
         if remember:
             await self.record(line)
         return True
 
     async def record(self, line: str):
-        """Remember a line R2-B0 said (history, anti-repetition, timing)."""
+        """Remember a line July said (history, anti-repetition, timing)."""
         async with self._lock:
             s = self.store.state
             s.last_bot_message_at = time.time()

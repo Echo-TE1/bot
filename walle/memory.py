@@ -1,4 +1,4 @@
-"""Long-term memory and reminders for R2-B0, kept in MongoDB so they survive restarts and redeploys.
+"""Long-term memory and reminders for July, kept in MongoDB so they survive restarts and redeploys.
 
 Notes are short facts the owner wants remembered ("my main project is a tycoon game"). Reminders fire at a time
 and are delivered by the companion's background loop. Everything is cached in memory, so building a prompt never

@@ -1,4 +1,4 @@
-"""R2-B0: a private Discord companion bot that also uploads images and decals to a Roblox group."""
+"""July: a private Discord companion bot that also uploads images and decals to a Roblox group."""
 
 import asyncio
 import hashlib
@@ -53,7 +53,7 @@ UPLOAD_LOG_CHANNEL = env_number("UPLOAD_LOG_CHANNEL_ID", 1580052129979306088, in
 ASSET_LOG_CHANNEL = env_number("ASSET_LOG_CHANNEL_ID", 1580052133468700672, int, 1)      # permanent asset record
 DEPLOY_LOG_CHANNEL = env_number("DEPLOY_LOG_CHANNEL_ID", 1580052137667207281, int, 1)      # redeployment notices
 UPLOAD_LOG_DELETE_SECONDS = env_number("UPLOAD_LOG_DELETE_SECONDS", 30.0, float, 0)
-FOOTER = "R2-B0 • Asset Manager"
+FOOTER = "July • Asset Manager"
 WALLE_YELLOW = 0xF2B33D
 
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
@@ -75,7 +75,7 @@ class Bot(discord.Client):
     def __init__(self):
         super().__init__(
             intents=WallE.intents(walle_config, discord.Intents(guilds=True)),
-            chunk_guilds_at_startup=False,  # R2-B0 fetches only the owner's member record
+            chunk_guilds_at_startup=False,  # July fetches only the owner's member record
             application_id=int(os.environ["DISCORD_CLIENT_ID"]),
             activity=discord.CustomActivity(name="🤖 booting up..."),  # replaced by the mood status
             status=discord.Status.online,
@@ -190,7 +190,7 @@ async def after_ready():
     try:
         await walle.start()
     except Exception:
-        log.warning("R2-B0 state could not be loaded", exc_info=True)
+        log.warning("July state could not be loaded", exc_info=True)
     await guard.start()  # heartbeat, memory watch, and the alert for a previous crash (if any)
     if bot.worker is None:
         bot.worker = guard.supervise("poll", poll)  # restarted with a growing delay if it ever dies
@@ -290,9 +290,9 @@ async def walle_welcome(guild: discord.Guild):
     if me is None:
         return
     role = next((r for r in me.roles if r.tags and r.tags.bot_id == bot.user.id), None)
-    if role and role.name != "R2-B0":
+    if role and role.name != "July":
         try:
-            await role.edit(name="R2-B0", reason="R2-B0 bot role")
+            await role.edit(name="July", reason="July bot role")
         except discord.HTTPException:
             log.warning("Cannot rename managed bot role in guild %s", guild.id)
 
@@ -315,7 +315,7 @@ async def walle_welcome(guild: discord.Guild):
 
     for _, channel in candidates[:3]:
         try:
-            e = discord.Embed(title="🤖 R2-B0 online", description="Systems online. Please hold your applause.", color=WALLE_YELLOW)
+            e = discord.Embed(title="🐒 July online", description="july here. ready for jobs!", color=WALLE_YELLOW)
             await channel.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
             return
         except discord.HTTPException:
@@ -330,13 +330,13 @@ async def on_guild_join(guild):
 
 @bot.event
 async def on_ready():
-    log.info("R2-B0 ready as %s", bot.user)
+    log.info("July ready as %s", bot.user)
     if log_relay:
         log_relay.start()
     try:
         await walle.on_ready()
     except Exception:
-        log.exception("R2-B0 startup failed")
+        log.exception("July startup failed")
 
 
 # --- Deployment notice ---------------------------------------------------------

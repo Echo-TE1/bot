@@ -23,7 +23,7 @@ class Refusal(Exception):
 
 
 def _reason(message: discord.Message) -> str:
-    return f"Requested by {message.author} through R2-B0"[:500]
+    return f"Requested by {message.author} through July"[:500]
 
 
 def guild_for(bot: discord.Client, message: discord.Message, home_channel_id: int) -> discord.Guild:

@@ -1,8 +1,8 @@
-"""R2-B0 stays in one voice channel and greets the owner out loud when they join.
+"""July stays in one voice channel and greets the owner out loud when they join.
 
 Needs the PyNaCl and davey packages (Discord voice), and an ffmpeg binary (imageio-ffmpeg ships one, so no system
 packages are required). Off unless WALLE_VOICE_CHANNEL_ID is set. Every failure is logged and retried with a growing
-delay; none of it can affect the bot's login or the rest of R2-B0.
+delay; none of it can affect the bot's login or the rest of July.
 """
 
 import asyncio
@@ -194,7 +194,7 @@ class VoicePresence:
     # --- speaking ----------------------------------------------------------------
 
     def is_voice_chat(self, channel_id: int) -> bool:
-        """The voice channel's own text chat: the owner can type to R2-B0 there and hear the answer."""
+        """The voice channel's own text chat: the owner can type to July there and hear the answer."""
         return self.enabled and channel_id == self.channel_id
 
     def owner_in_channel(self) -> bool:

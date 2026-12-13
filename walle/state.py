@@ -1,4 +1,4 @@
-"""R2-B0's memory of the owner's sessions, persisted in MongoDB."""
+"""July's memory of the owner's sessions, persisted in MongoDB."""
 
 import logging
 from dataclasses import asdict, dataclass, field, fields
@@ -49,4 +49,4 @@ class StateStore:
             await self.collection.update_one({"_id": self.key}, {"$set": asdict(self.state)}, upsert=True)
         except Exception as exc:
             # Losing one save is better than crashing the event handler.
-            log.warning("Could not save R2-B0 state (%s)", type(exc).__name__)
+            log.warning("Could not save July state (%s)", type(exc).__name__)
