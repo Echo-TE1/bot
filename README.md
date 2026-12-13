@@ -206,3 +206,12 @@ The second allowed user can DM July too. The AI helps them with the group's asse
 ### `/ask` can do the same things as chat
 
 `/ask` now runs the AI with its tools: it can show, upload (attach a picture or audio file with the `attachment` option), archive and restore assets, and hand out bananas, in DMs and the home channel. Answers and cards arrive as follow-ups of the command, so it also works in DMs where the bot isn't a member (user-installed), and with `private` on the cards are private too. The other trusted user gets the assets-only version, with none of the owner's history.
+
+### Seasonal events
+
+July notices the date (in the owner's time zone, `OWNER_TZ`) and gets festive. Events: New Year, Lunar New Year, Setsubun, Valentine's, White Day, St. Patrick's, Hanami, April Fools, Easter, Golden Week, Eid al-Fitr and al-Adha, Tanabata, Obon, Halloween, Diwali, Day of the Dead, Shichi-Go-San, Thanksgiving, Hanukkah and Christmas, plus plain winter/spring/summer/autumn flavour (northern hemisphere).
+
+- **Chat:** the AI gets a `[Season: ...]` note and may add a small festive touch, never forced.
+- **Bananas:** a harvest during an event gets a flavour line (like "bananas taste better with christmas breeze") and +25% points. Plain seasons only add flavour.
+- **Greeting:** once per event per year, between 09:00 and 21:00 their time, July DMs a short greeting. It is remembered in the `walle_seasons` collection, so redeploys never repeat it.
+- **Dates:** fixed dates plus a computed Easter and US Thanksgiving. Lunar New Year, Eid, Diwali and Hanukkah come from a table for 2026-2030 in `seasons.py` (windows of several days, so a day's difference doesn't matter). After 2030 those events stay quiet until the table is extended.

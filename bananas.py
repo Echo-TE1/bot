@@ -9,6 +9,8 @@ import time
 
 import discord
 
+import seasons
+
 RIPENESS = [  # key, label, weight, base value
     ("unripe", "Unripe", 22, 4),
     ("ripe", "Ripe", 50, 10),
@@ -101,13 +103,15 @@ def next_rank(score: int) -> tuple[str, int] | None:
     return None
 
 
-async def harvest(db, user_id: int, count: int = 1, rng: random.Random | None = None) -> list[dict]:
+async def harvest(db, user_id: int, count: int = 1, rng: random.Random | None = None, today=None) -> list[dict]:
     """Shake the tree `count` times. Returns one dict per banana: key, value, new (first of its kind), owned (how many now)."""
     count = max(1, min(int(count), MAX_PER_HARVEST))
     found = []
+    fest = seasons.festive(today) if today else None  # a real event gives a bonus
     for _ in range(count):
         key = roll(rng)
-        value = value_of(key)
+        base = value_of(key)
+        value = max(base + 1, round(base * (1 + seasons.BONUS))) if fest else base
         doc = await db.bananas.find_one_and_update(
             {"_id": user_id},
             {"$inc": {"total": 1, "score": value, f"counts.{key}": 1}, "$set": {"last_at": time.time()}},
@@ -117,7 +121,14 @@ async def harvest(db, user_id: int, count: int = 1, rng: random.Random | None = 
         best = (doc.get("best") or {}).get("value", 0)
         if value > best:
             await db.bananas.update_one({"_id": user_id}, {"$set": {"best": {"key": key, "value": value, "at": time.time()}}})
-        found.append({"key": key, "value": value, "new": owned == 1, "owned": owned, "line": line_for(key, rng)})
+        item = {"key": key, "value": value, "new": owned == 1, "owned": owned, "line": line_for(key, rng)}
+        if today:
+            sl = seasons.banana_line(today, rng)
+            if sl:
+                item["season"] = f"{sl[0].emoji} {sl[1]}"
+            if fest:
+                item["bonus"] = value - base
+        found.append(item)
     return found
 
 
@@ -134,6 +145,10 @@ def harvest_embed(found: list[dict], doc: dict, who: str) -> discord.Embed:
         title = f"{emoji_of(top['key'])} July shook the tree {len(found)} times"
         lines = [f"{emoji_of(f['key'])} {name_of(f['key'])}  **+{f['value']}**" + ("  ✨ new" if f["new"] else "") for f in found]
         body = f"*{top['line']}*\n\n" + "\n".join(lines) + f"\n\n**+{sum(f['value'] for f in found)}** points"
+    flavour = top.get("season")
+    if flavour:
+        bonus = sum(f.get("bonus", 0) for f in found)
+        body += f"\n\n{flavour}" + (f"  ·  festive bonus **+{bonus}**" if bonus else "")
     discovered = sum(1 for k in ALL_KEYS if (doc.get("counts") or {}).get(k))
     e = discord.Embed(title=title, description=body, color=colour_of(top["key"]))
     e.set_footer(text=f"{who} · {discovered}/{TOTAL_TYPES} types · {doc.get('score', 0):,} points · {rank_for(doc.get('score', 0))}")

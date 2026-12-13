@@ -17,6 +17,8 @@ import random
 import time
 from datetime import datetime
 
+from pymongo.errors import DuplicateKeyError
+
 import discord
 from google.genai import types
 
@@ -27,6 +29,7 @@ from .memory import Memory
 from .mood import MoodEngine
 from .state import StateStore
 from .voicechat import VoicePresence
+import seasons
 
 log = logging.getLogger("walle")
 
@@ -80,6 +83,8 @@ class WallE:
         self.config = config or WallEConfig.from_env()
         self.store = StateStore(db.walle_state, owner_id)
         self.memory = Memory(db.walle_memory, db.walle_reminders)
+        self.seasons_db = db.walle_seasons
+        self._season_task: asyncio.Task | None = None
         self._reminder_task: asyncio.Task | None = None
         self.voice = None
         if self.config.enabled:
@@ -183,6 +188,8 @@ class WallE:
         self.voice_presence.start()
         if self._reminder_task is None or self._reminder_task.done():
             self._reminder_task = asyncio.create_task(self._reminder_loop())
+        if self._season_task is None or self._season_task.done():
+            self._season_task = asyncio.create_task(self._season_loop())
         if self._dm is None:
             try:
                 user = self.bot.get_user(self.owner_id) or await self.bot.fetch_user(self.owner_id)
@@ -193,6 +200,8 @@ class WallE:
     async def close(self):
         if self._reminder_task:
             self._reminder_task.cancel()
+        if self._season_task:
+            self._season_task.cancel()
         await self.voice_presence.stop()
         if self._typing_task:
             self._typing_task.cancel()
@@ -659,6 +668,35 @@ class WallE:
             except Exception:
                 log.warning("Reminder loop error", exc_info=True)
 
+    def today(self):
+        """Today's date in the owner's time zone."""
+        return datetime.now(OWNER_TZ).date()
+
+    async def _season_loop(self):
+        """Greet the owner once when a seasonal event starts (09:00-21:00 their time)."""
+        await asyncio.sleep(60)
+        while True:
+            try:
+                now = datetime.now(OWNER_TZ)
+                if 9 <= now.hour < 21:
+                    ev = seasons.festive(now.date())
+                    if ev and ev.greet:
+                        key = seasons.greeting_key(ev, now.date())
+                        try:
+                            await self.seasons_db.insert_one({"_id": key, "at": time.time()})
+                        except DuplicateKeyError:
+                            ev = None
+                        if ev:
+                            line = seasons.greeting(ev, now.date())
+                            if line and not await self._send(f"{ev.emoji} {line}", remember=False):
+                                await self.seasons_db.delete_one({"_id": key})  # try again next check
+                await asyncio.sleep(1800)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("Season loop error", exc_info=True)
+                await asyncio.sleep(1800)
+
     async def _deliver_reminder(self, item: dict):
         late = time.time() - item["due"]
         line = f"⏰ Reminder: {item['text']}"
@@ -741,6 +779,9 @@ class WallE:
             parts.append(f"[Owner's local time: {clock}]")
         if situation:
             parts.append(f"[Situation: {situation}]")
+        note = seasons.ai_note(self.today())
+        if note:
+            parts.append(f"[Season: {note}]")
         if guest:
             pass  # a guest never sees the owner's notes, reminders or recent lines
         elif self.memory.notes:

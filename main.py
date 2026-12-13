@@ -872,7 +872,7 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
         if name == walle_tools.HARVEST:
             if not await claim_once(f"banana:{message.author.id}", bananas.COOLDOWN_SECONDS):
                 return {"ok": False, "summary": "The tree needs a few seconds to grow back. Tell them to wait a moment."}
-            found = await bananas.harvest(db, message.author.id, args.get("count") or 1)
+            found = await bananas.harvest(db, message.author.id, args.get("count") or 1, today=walle.today())
             doc = await bananas.load(db, message.author.id)
 
             async def send_banana():
@@ -1030,7 +1030,7 @@ async def banana(i: discord.Interaction, action: str = "harvest", count: app_com
     if not await claim_once(f"banana:{i.user.id}", bananas.COOLDOWN_SECONDS):
         await i.followup.send("july still catching his breath! try again in a few seconds", ephemeral=True)
         return
-    found = await bananas.harvest(db, i.user.id, count)
+    found = await bananas.harvest(db, i.user.id, count, today=walle.today())
     await i.followup.send(embed=bananas.harvest_embed(found, await bananas.load(db, i.user.id), who))
 
 
