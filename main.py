@@ -19,6 +19,7 @@ from PIL import Image
 from pymongo import AsyncMongoClient
 from pymongo.errors import DuplicateKeyError
 
+import bananas
 import chat_actions
 import serveractions
 import logrelay
@@ -866,6 +867,30 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
     if name in walle_tools.SERVER_TOOLS:
         keep = frozenset(i for i in (walle.config.home_channel_id, walle.config.voice_channel_id) if i)
         return await serveractions.run(name, args, message, bot, ALLOWED, walle.config.home_channel_id, keep)
+    if name in (walle_tools.HARVEST, walle_tools.BANANA_LIST):
+        who = message.author.display_name
+        if name == walle_tools.HARVEST:
+            if not await claim_once(f"banana:{message.author.id}", bananas.COOLDOWN_SECONDS):
+                return {"ok": False, "summary": "The tree needs a few seconds to grow back. Tell them to wait a moment."}
+            found = await bananas.harvest(db, message.author.id, args.get("count") or 1)
+            doc = await bananas.load(db, message.author.id)
+
+            async def send_banana():
+                await message.channel.send(embed=bananas.harvest_embed(found, doc, who), allowed_mentions=discord.AllowedMentions.none())
+
+            walle.after_reply(message.id, send_banana)
+            listing = "; ".join(f"{bananas.name_of(f['key'])} (+{f['value']} points{', a new type' if f['new'] else ''})" for f in found)
+            return {"ok": True, "summary": f"You shook the tree and got: {listing}. A card with it appears right after your reply, so react to it in your own words."}
+        doc = await bananas.load(db, message.author.id)
+        discovered = sum(1 for k in bananas.ALL_KEYS if (doc.get("counts") or {}).get(k))
+
+        async def send_collection():
+            view = bananas.DexView(doc, who, ALLOWED)
+            view.message = await message.channel.send(embed=bananas.dex_embed(doc, who, 0), view=view,
+                                                       allowed_mentions=discord.AllowedMentions.none())
+
+        walle.after_reply(message.id, send_collection)
+        return {"ok": True, "summary": f"Their collection card appears right after your reply: {discovered} of {bananas.TOTAL_TYPES} banana types, {int(doc.get('score', 0))} points, rank {bananas.rank_for(int(doc.get('score', 0)))}."}
     if message.guild is not None and not walle.is_home(message.channel.id):
         return {"ok": False, "summary": "Uploads and asset cards only work in DMs and the private home channel."}
     if name == "upload_asset":
@@ -985,6 +1010,28 @@ async def image(i: discord.Interaction, attachment: discord.Attachment, access: 
 @app_commands.describe(attachment="MP3, OGG, WAV or FLAC (up to 20 MB, 7 minutes)", access="Requested access", name="Name for the audio (default: the file name)")
 async def audio(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = ""):
     await upload(i, attachment, access, "Audio", name)
+
+
+@tree.command(name="banana", description="Make July harvest a banana from his tree, or see your banana collection")
+@everywhere
+@app_commands.choices(action=[app_commands.Choice(name="Harvest a banana", value="harvest"), app_commands.Choice(name="List my collection", value="list")])
+@app_commands.describe(action="Harvest (default) or list your collection", count="How many times to shake the tree (1 to 5)")
+async def banana(i: discord.Interaction, action: str = "harvest", count: app_commands.Range[int, 1, 5] = 1):
+    if i.user.id not in ALLOWED:
+        await reply(i, "Access denied", "Only authorized accounts can use this app.", discord.Color.red())
+        return
+    await i.response.defer(thinking=True)  # public: the banana is for showing off
+    who = i.user.display_name
+    if action == "list":
+        doc = await bananas.load(db, i.user.id)
+        view = bananas.DexView(doc, who, ALLOWED)
+        view.message = await i.followup.send(embed=bananas.dex_embed(doc, who, 0), view=view, wait=True)
+        return
+    if not await claim_once(f"banana:{i.user.id}", bananas.COOLDOWN_SECONDS):
+        await i.followup.send("july still catching his breath! try again in a few seconds", ephemeral=True)
+        return
+    found = await bananas.harvest(db, i.user.id, count)
+    await i.followup.send(embed=bananas.harvest_embed(found, await bananas.load(db, i.user.id), who))
 
 
 @tree.command(name="list", description="List tracked group assets")

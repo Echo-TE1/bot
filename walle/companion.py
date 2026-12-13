@@ -581,7 +581,7 @@ class WallE:
     async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True,
                                    guest: bool = False) -> str | None:
         """Let the AI answer, run any tools it asks for, then let it say how it went."""
-        declared = tools.declarations(assets=assets, server=self.tool_handler is not None and not guest, memory=not guest)
+        declared = tools.declarations(assets=assets, server=self.tool_handler is not None and not guest, memory=not guest, bananas=not guest)
         summaries: list[str] = []
         for round_number in range(MAX_TOOL_ROUNDS + 1):
             allow_tools = round_number < MAX_TOOL_ROUNDS

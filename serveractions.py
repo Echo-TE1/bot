@@ -151,6 +151,53 @@ def _display(member) -> str:
     return f"{name} ({member.id})"
 
 
+CHANNEL_KINDS = ("text", "voice", "category", "announcement", "forum", "stage", "thread")
+MAX_SLOWMODE = 21600
+
+
+def _find_category(guild: discord.Guild, text) -> discord.CategoryChannel:
+    wanted = str(text).strip().lower().lstrip("#")
+    found = next((c for c in guild.categories if c.name.lower() == wanted), None) or \
+        next((c for c in guild.categories if wanted and wanted in c.name.lower()), None)
+    if found is None:
+        raise Refusal(f"There's no category called \"{text}\".")
+    return found
+
+
+def _find_channel(guild: discord.Guild, text) -> discord.abc.GuildChannel | discord.Thread:
+    """A channel (or thread) by #mention, ID or name. Several matches come back as a question."""
+    wanted = str(text or "").strip()
+    found = _ID.search(wanted)
+    if found:
+        channel = guild.get_channel_or_thread(int(found.group()))
+    else:
+        needle = wanted.lstrip("#").lower()
+        pool = list(guild.channels) + list(guild.threads)
+        matches = [c for c in pool if c.name.lower() == needle] or [c for c in pool if needle and needle in c.name.lower()]
+        if len(matches) > 1:
+            raise Refusal("Several channels match: " + ", ".join(f"{c.name} ({c.id})" for c in matches[:5]) + ". Ask which one.")
+        channel = matches[0] if matches else None
+    if channel is None:
+        raise Refusal(f"I couldn't find a channel called \"{wanted}\".")
+    return channel
+
+
+def _kind_of(channel) -> str:
+    return {discord.ChannelType.text: "text channel", discord.ChannelType.voice: "voice channel", discord.ChannelType.category: "category",
+            discord.ChannelType.news: "announcement channel", discord.ChannelType.forum: "forum", discord.ChannelType.stage_voice: "stage channel",
+            discord.ChannelType.public_thread: "thread", discord.ChannelType.private_thread: "private thread",
+            discord.ChannelType.news_thread: "thread"}.get(channel.type, "channel")
+
+
+def _count(args: dict, key: str, low: int, high: int) -> int | None:
+    if args.get(key) in (None, ""):
+        return None
+    try:
+        return max(low, min(int(args[key]), high))
+    except (TypeError, ValueError):
+        raise Refusal(f"{key} should be a number.")
+
+
 async def run(name: str, args: dict, message: discord.Message, bot: discord.Client, allowed: frozenset,
               home_channel_id: int, keep_channels: frozenset) -> dict:
     """Execute one tool. Always returns {"ok", "summary"}; refusals come back as ok=False with the reason."""
@@ -238,37 +285,141 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             if not raw:
                 raise Refusal("What should the channel be called?")
             kind = str(args.get("kind") or "text").lower()
-            category = None
-            if args.get("category"):
-                wanted = str(args["category"]).strip().lower()
-                category = next((c for c in guild.categories if c.name.lower() == wanted), None) or \
-                    next((c for c in guild.categories if wanted in c.name.lower()), None)
-                if category is None:
-                    raise Refusal(f"There's no category called \"{args['category']}\".")
+            if kind in ("news", "announcements"):
+                kind = "announcement"
+            if kind not in CHANNEL_KINDS:
+                raise Refusal("I can make text, voice, announcement, forum, stage and category channels, and threads.")
+            category = _find_category(guild, args["category"]) if args.get("category") and kind not in ("category", "thread") else None
+            topic = str(args.get("topic") or "")[:1024] or None
+            slowmode = _count(args, "slowmode_seconds", 0, MAX_SLOWMODE)
+            limit = _count(args, "user_limit", 0, 99)
+            nsfw = bool(args.get("nsfw"))
             try:
-                if kind == "voice":
-                    channel = await guild.create_voice_channel(raw, category=category, reason=reason)
+                if kind == "thread":
+                    parent = _find_channel(guild, args.get("parent") or "")
+                    if isinstance(parent, discord.ForumChannel):
+                        created = await parent.create_thread(name=raw, content=topic or "Thread started by July", reason=reason)
+                        channel = created.thread
+                    elif isinstance(parent, discord.TextChannel):
+                        private = bool(args.get("private"))
+                        channel = await parent.create_thread(
+                            name=raw, type=discord.ChannelType.private_thread if private else discord.ChannelType.public_thread,
+                            reason=reason, invitable=False if private else discord.utils.MISSING)
+                    else:
+                        raise Refusal("Threads go inside a text, announcement or forum channel. Which one?")
+                elif kind == "voice":
+                    channel = await guild.create_voice_channel(raw, category=category, user_limit=limit or 0, reason=reason)
+                elif kind == "stage":
+                    channel = await guild.create_stage_channel(raw, category=category, topic=topic, reason=reason)
+                elif kind == "forum":
+                    channel = await guild.create_forum(raw, category=category, topic=topic, nsfw=nsfw, slowmode_delay=slowmode or 0, reason=reason)
                 elif kind == "category":
                     channel = await guild.create_category(raw, reason=reason)
                 else:
-                    channel = await guild.create_text_channel(raw, category=category, reason=reason)
+                    channel = await guild.create_text_channel(raw, category=category, topic=topic, nsfw=nsfw, slowmode_delay=slowmode or 0,
+                                                              news=(kind == "announcement"), reason=reason)
             except discord.Forbidden:
-                raise _forbidden("create channels")
-            return {"ok": True, "summary": f"Created the {kind} channel {channel.mention if hasattr(channel, 'mention') else channel.name} in {guild.name}."}
+                raise _forbidden("create channels" if kind != "thread" else "create threads")
+            except discord.HTTPException as exc:
+                if kind in ("announcement", "forum", "stage") and exc.status == 400:
+                    raise Refusal(f"Discord won't make {kind} channels here: the server needs Community turned on for that.")
+                raise
+            where = f" under **{category.name}**" if category else ""
+            return {"ok": True, "summary": f"Created the {_kind_of(channel)} {channel.mention if hasattr(channel, 'mention') else channel.name}{where} in {guild.name}."}
+
+        if name == "move_channel":
+            channel = _find_channel(guild, args.get("channel"))
+            if isinstance(channel, discord.Thread):
+                raise Refusal("Threads can't be moved; they belong to the channel they were made in.")
+            is_category = isinstance(channel, discord.CategoryChannel)
+            target = None
+            category = channel.category
+            if args.get("category") and not is_category:
+                wanted = str(args["category"]).strip().lower()
+                if wanted in ("none", "no category", "nothing", "out"):
+                    category = None
+                else:
+                    category = target = _find_category(guild, args["category"])
+            placement = str(args.get("position") or "").strip().lower()
+            ref = _find_channel(guild, args["relative_to"]) if args.get("relative_to") else None
+            if ref is not None and ref.id == channel.id:
+                raise Refusal("A channel can't be placed relative to itself.")
+            where = ""
+            try:
+                if ref is not None and not isinstance(ref, discord.Thread):
+                    after = placement in ("below", "after", "under")
+                    kwargs = {"after": ref} if after else {"before": ref}
+                    if not is_category:
+                        kwargs["category"] = ref.category if not isinstance(ref, discord.CategoryChannel) else category
+                    await channel.move(reason=reason, **kwargs)
+                    where = f"{'below' if after else 'above'} **{ref.name}**"
+                elif placement in ("top", "first", "beginning"):
+                    await channel.move(beginning=True, reason=reason, **({} if is_category else {"category": category}))
+                    where = "to the top"
+                elif placement in ("bottom", "last", "end") or target is not None or args.get("category"):
+                    await channel.move(end=True, reason=reason, **({} if is_category else {"category": category}))
+                    where = "to the bottom"
+                elif placement.isdigit():
+                    await channel.edit(position=int(placement), reason=reason)
+                    where = f"to position {int(placement)}"
+                else:
+                    raise Refusal("Say where to put it: a category, top or bottom, or above or below another channel.")
+            except discord.Forbidden:
+                raise _forbidden("move channels")
+            into = f" into **{category.name}**" if category and not is_category else (" out of its category" if not category and not is_category else "")
+            return {"ok": True, "summary": f"Moved {channel.name}{into} {where}.".replace("  ", " ")}
+
+        if name == "edit_channel":
+            channel = _find_channel(guild, args.get("channel"))
+            changes: dict = {}
+            notes: list[str] = []
+            thread = isinstance(channel, discord.Thread)
+            if args.get("new_name"):
+                changes["name"] = re.sub(r"\s+", " ", str(args["new_name"])).strip()[:100]
+            if "topic" in args and not thread:
+                if not isinstance(channel, (discord.TextChannel, discord.ForumChannel, discord.StageChannel)):
+                    raise Refusal(f"A {_kind_of(channel)} has no topic.")
+                changes["topic"] = str(args.get("topic") or "")[:1024] or None
+            slowmode = _count(args, "slowmode_seconds", 0, MAX_SLOWMODE)
+            if slowmode is not None:
+                if not isinstance(channel, (discord.TextChannel, discord.ForumChannel, discord.Thread)):
+                    raise Refusal(f"A {_kind_of(channel)} has no slowmode.")
+                changes["slowmode_delay"] = slowmode
+            if "nsfw" in args and args["nsfw"] is not None:
+                if not isinstance(channel, (discord.TextChannel, discord.ForumChannel, discord.VoiceChannel)):
+                    raise Refusal(f"A {_kind_of(channel)} has no age-restriction setting.")
+                changes["nsfw"] = bool(args["nsfw"])
+            limit = _count(args, "user_limit", 0, 99)
+            if limit is not None:
+                if not isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+                    raise Refusal("Only voice and stage channels have a user limit.")
+                changes["user_limit"] = limit
+            bitrate = _count(args, "bitrate_kbps", 8, 384)
+            if bitrate is not None:
+                if not isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+                    raise Refusal("Only voice and stage channels have a bitrate.")
+                changes["bitrate"] = bitrate * 1000
+            for key in ("archived", "locked"):
+                if args.get(key) is not None:
+                    if not thread:
+                        raise Refusal(f"Only threads can be {key}.")
+                    changes[key] = bool(args[key])
+            if not changes:
+                raise Refusal("What should I change? I can rename it or change its topic, slowmode, age restriction, user limit or bitrate.")
+            try:
+                await channel.edit(reason=reason, **changes)
+            except discord.Forbidden:
+                raise _forbidden("edit that channel")
+            except discord.HTTPException as exc:
+                if exc.status == 400 and "bitrate" in changes:
+                    raise Refusal("Discord won't allow that bitrate on this server (higher ones need server boosts).")
+                raise
+            parts = {"name": "name", "topic": "topic", "slowmode_delay": "slowmode", "nsfw": "age restriction", "user_limit": "user limit",
+                     "bitrate": "bitrate", "archived": "archived state", "locked": "locked state"}
+            return {"ok": True, "summary": f"Updated {_kind_of(channel)} {channel.name}: " + ", ".join(parts[k] for k in changes) + "."}
 
         if name == "delete_channel":
-            wanted = str(args.get("channel") or "").strip()
-            found = _ID.search(wanted)
-            if found:
-                channel = guild.get_channel(int(found.group()))
-            else:
-                needle = wanted.lstrip("#").lower()
-                matches = [c for c in guild.channels if c.name.lower() == needle] or [c for c in guild.channels if needle and needle in c.name.lower()]
-                if len(matches) > 1:
-                    raise Refusal("Several channels match: " + ", ".join(f"{c.name} ({c.id})" for c in matches[:5]) + ". Ask which one.")
-                channel = matches[0] if matches else None
-            if channel is None:
-                raise Refusal(f"I couldn't find a channel called \"{wanted}\".")
+            channel = _find_channel(guild, args.get("channel"))
             protected_channels = keep_channels | {c.id for c in (guild.rules_channel, guild.public_updates_channel, guild.system_channel) if c}
             if channel.id in protected_channels:
                 raise Refusal("I won't delete that one: it's my own chat/voice channel or a channel the server needs.")

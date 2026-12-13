@@ -7,21 +7,36 @@ from google.genai import types
 
 UPLOAD = "upload_asset"
 SHOW = "show_assets"
+HARVEST = "harvest_banana"
+BANANA_LIST = "banana_collection"
 DELETE = "delete_asset"
 RESTORE = "restore_asset"
 
 
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
-SERVER_TOOLS = ("kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "delete_channel")
+SERVER_TOOLS = ("kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
 
 
-def declarations(assets: bool = True, server: bool = True, memory: bool = True) -> list[types.Tool]:
+def declarations(assets: bool = True, server: bool = True, memory: bool = True, bananas: bool = True) -> list[types.Tool]:
     string, integer, array = types.Type.STRING, types.Type.INTEGER, types.Type.ARRAY
     boolean, obj = types.Type.BOOLEAN, types.Type.OBJECT
     user = types.Schema(type=string, description="The member: their name, @mention or user ID")
     found = []
     if memory:
         found += _memory_declarations(string, integer)
+    if bananas:
+        found += [
+            types.FunctionDeclaration(
+                name=HARVEST,
+                description=("Make yourself climb the banana tree and shake down a banana (or a few). Each one is random: a ripeness (unripe, ripe, overripe, "
+                             "spoiled) and sometimes a rarer material like bronze, silver, golden, ruby, diamond or cosmic. Use it when they ask for a banana, "
+                             "to harvest or shake the tree. A card with the banana appears right after your reply, so just react to what you got."),
+                parameters=types.Schema(type=obj, properties={"count": types.Schema(type=integer, description="How many times to shake the tree, 1 to 5 (default 1)")})),
+            types.FunctionDeclaration(
+                name=BANANA_LIST,
+                description="Show their banana collection: every banana type, which ones they own, which are missing, their progress and rank. A paged card appears right after your reply.",
+                parameters=types.Schema(type=obj, properties={})),
+        ]
     if assets:
         found += _asset_declarations(string, integer, array)
     if server:
@@ -44,11 +59,41 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True) 
                 name="unmute_member", description="Undo a mute: remove the timeout, or with voice_only remove the voice mute.",
                 parameters=types.Schema(type=obj, properties={"user": user, "voice_only": types.Schema(type=boolean)}, required=["user"])),
             types.FunctionDeclaration(
-                name="create_channel", description="Create a text channel, voice channel or category in the server.",
+                name="create_channel",
+                description=("Create a channel in the server: text, voice, announcement, forum, stage or category, or a thread inside a text or forum channel. "
+                             "Announcement, forum and stage channels need Community enabled on the server."),
                 parameters=types.Schema(type=obj, properties={
                     "name": types.Schema(type=string),
-                    "kind": types.Schema(type=string, enum=["text", "voice", "category"], description="text (default), voice or category"),
-                    "category": types.Schema(type=string, description="Put it under this existing category, if they said")}, required=["name"])),
+                    "kind": types.Schema(type=string, enum=["text", "voice", "announcement", "forum", "stage", "category", "thread"], description="text (default)"),
+                    "category": types.Schema(type=string, description="Put it under this existing category, if they said"),
+                    "parent": types.Schema(type=string, description="For a thread: the channel it goes in"),
+                    "private": types.Schema(type=boolean, description="For a thread: make it private"),
+                    "topic": types.Schema(type=string, description="Topic, or a forum thread's first post"),
+                    "slowmode_seconds": types.Schema(type=integer),
+                    "nsfw": types.Schema(type=boolean),
+                    "user_limit": types.Schema(type=integer, description="Voice channels: 0 means no limit")}, required=["name"])),
+            types.FunctionDeclaration(
+                name="move_channel",
+                description=("Move a channel: put it under a category (or out of its category with category 'none'), send it to the top or bottom, "
+                             "or place it above or below another channel. Give what they asked for; categories can be reordered but not nested."),
+                parameters=types.Schema(type=obj, properties={
+                    "channel": types.Schema(type=string, description="Channel name, #mention or ID"),
+                    "category": types.Schema(type=string, description="Category to move it into, or 'none'"),
+                    "position": types.Schema(type=string, description="top, bottom, above or below (with relative_to), or a number"),
+                    "relative_to": types.Schema(type=string, description="Another channel to go above or below")}, required=["channel"])),
+            types.FunctionDeclaration(
+                name="edit_channel",
+                description="Change a channel or thread: rename it, or change its topic, slowmode, age restriction, voice user limit or bitrate, or archive or lock a thread.",
+                parameters=types.Schema(type=obj, properties={
+                    "channel": types.Schema(type=string, description="Channel name, #mention or ID"),
+                    "new_name": types.Schema(type=string),
+                    "topic": types.Schema(type=string, description="New topic; empty clears it"),
+                    "slowmode_seconds": types.Schema(type=integer, description="0 turns it off, up to 21600"),
+                    "nsfw": types.Schema(type=boolean),
+                    "user_limit": types.Schema(type=integer, description="Voice or stage: 0 means no limit, up to 99"),
+                    "bitrate_kbps": types.Schema(type=integer, description="Voice or stage bitrate in kbps"),
+                    "archived": types.Schema(type=boolean, description="Threads only"),
+                    "locked": types.Schema(type=boolean, description="Threads only")}, required=["channel"])),
             types.FunctionDeclaration(
                 name="delete_channel", description="Delete a channel. The owner must press a Confirm button before it happens.",
                 parameters=types.Schema(type=obj, properties={"channel": types.Schema(type=string, description="Channel name, #mention or ID")}, required=["channel"])),

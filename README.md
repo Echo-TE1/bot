@@ -190,3 +190,15 @@ Roblox has no permanent delete for assets, only archiving: an archived asset dis
 ### Duplicate protection
 
 Each upload is claimed in the database (keyed on the attached file), and the background jobs are claimed per job, so two copies of the bot running side by side during a redeploy can't both upload or both announce the same asset.
+
+### Bananas
+
+`/banana` makes July shake his banana tree and drop a random banana; `/banana action:List my collection` (or asking the AI: "get me a banana", "show my bananas") opens a paged collection card with Back / Next / Quit buttons, your progress, rank, best find and the types you're missing. Each banana is a ripeness (unripe, ripe, overripe, spoiled) combined with a material (plain, bronze, copper, silver, golden, emerald, sapphire, ruby, diamond, obsidian, rainbow, cosmic): 48 kinds, worth more the rarer they are. Counts are kept per user in the `bananas` collection. You can shake up to 5 times per command, with a 6-second pause between commands.
+
+### Channel management by chat
+
+On top of kick/ban/mute, the AI can **create** text, voice, announcement, forum and stage channels, categories and threads (with topic, slowmode, age restriction and user limit where they apply), **move** a channel (under a category or out of one, to the top or bottom, or above or below another channel) and **edit** one (rename, topic, slowmode, age restriction, voice user limit and bitrate, archive or lock a thread). Announcement, forum and stage channels need Community enabled on the server. The bot needs Manage Channels (and Manage Threads for threads). Only deleting a channel asks for a confirm button.
+
+### Other trusted users in DMs
+
+The second allowed user can DM July too. The AI helps them with the group's assets only (upload, show, archive, restore). It never sees the owner's chat history, notes or reminders, and their short chat is kept in memory only.
