@@ -23,6 +23,7 @@ from google.genai import types
 from .config import OWNER_TZ, WallEConfig
 from . import lines, tools
 from .gemini import GeminiVoice, ToolTurn
+from .memory import Memory
 from .mood import MoodEngine
 from .state import StateStore
 from .voicechat import VoicePresence
@@ -76,6 +77,8 @@ class WallE:
         self.owner_id = owner_id
         self.config = config or WallEConfig.from_env()
         self.store = StateStore(db.walle_state, owner_id)
+        self.memory = Memory(db.walle_memory, db.walle_reminders)
+        self._reminder_task: asyncio.Task | None = None
         self.voice = None
         if self.config.enabled:
             self.voice = GeminiVoice(
@@ -160,6 +163,7 @@ class WallE:
     async def start(self):
         if self.enabled and not self._loaded:
             await self.store.load()
+            await self.memory.load()
             self._loaded = True
 
     async def on_ready(self):
@@ -172,6 +176,8 @@ class WallE:
         if self.mood:
             self.mood.start()
         self.voice_presence.start()
+        if self._reminder_task is None or self._reminder_task.done():
+            self._reminder_task = asyncio.create_task(self._reminder_loop())
         if self._dm is None:
             try:
                 user = self.bot.get_user(self.owner_id) or await self.bot.fetch_user(self.owner_id)
@@ -180,6 +186,8 @@ class WallE:
                 log.warning("R2-B0 could not open the owner's DM channel")
 
     async def close(self):
+        if self._reminder_task:
+            self._reminder_task.cancel()
         await self.voice_presence.stop()
         if self._typing_task:
             self._typing_task.cancel()
@@ -520,7 +528,7 @@ class WallE:
 
     async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True) -> str | None:
         """Let the AI answer, run any tools it asks for, then let it say how it went."""
-        declared = tools.declarations(assets=assets, server=True)
+        declared = tools.declarations(assets=assets, server=self.tool_handler is not None, memory=True)
         summaries: list[str] = []
         for round_number in range(MAX_TOOL_ROUNDS + 1):
             allow_tools = round_number < MAX_TOOL_ROUNDS
@@ -532,7 +540,10 @@ class WallE:
             responses = []
             for name, args in result.calls:
                 try:
-                    outcome = await self.tool_handler(message, name, args, images)
+                    if name in tools.MEMORY_TOOLS:
+                        outcome = await self._memory_tool(name, args)
+                    else:
+                        outcome = await self.tool_handler(message, name, args, images)
                 except Exception:
                     log.warning("R2-B0 tool %s failed", name, exc_info=True)
                     outcome = {"ok": False, "summary": "Something went wrong while doing that."}
@@ -540,6 +551,66 @@ class WallE:
                 responses.append(types.Part.from_function_response(name=name, response=outcome))
             contents = contents + [result.content, types.Content(role="user", parts=responses)]
         return " ".join(summaries)[: self.config.max_reply_chars] or None
+
+    async def _memory_tool(self, name: str, args: dict) -> dict:
+        if name == "remember":
+            result = await self.memory.remember(args.get("fact", ""))
+            return {"ok": result == "Remembered.", "summary": result}
+        if name == "forget":
+            result = await self.memory.forget(args.get("about", ""))
+            return {"ok": result.startswith("Forgot"), "summary": result}
+        if name == "list_reminders":
+            pending = self.memory.upcoming(OWNER_TZ, 20)
+            return {"ok": True, "summary": ("Pending reminders: " + "; ".join(pending)) if pending else "No pending reminders."}
+        if name == "cancel_reminder":
+            result = await self.memory.cancel_reminder(args.get("about", ""))
+            return {"ok": result.startswith("Cancelled"), "summary": result}
+        if name == "set_reminder":
+            due = None
+            try:
+                if args.get("minutes_from_now") not in (None, ""):
+                    due = time.time() + max(0, int(args["minutes_from_now"])) * 60
+                elif args.get("at"):
+                    due = datetime.strptime(str(args["at"]).strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=OWNER_TZ).timestamp()
+            except (ValueError, TypeError):
+                due = None
+            if due is None:
+                return {"ok": False, "summary": "I need either minutes from now or a time like 2026-12-14 18:30."}
+            result = await self.memory.add_reminder(args.get("text", ""), due)
+            if result != "Reminder set.":
+                return {"ok": False, "summary": result}
+            when = datetime.fromtimestamp(due, OWNER_TZ).strftime("%a %b %d %H:%M")
+            return {"ok": True, "summary": f"Reminder set for {when} (their time): {str(args.get('text', ''))[:80]}."}
+        return {"ok": False, "summary": "Unknown tool."}
+
+    async def _reminder_loop(self):
+        """Deliver reminders when they're due: a DM, plus out loud if the owner is in the voice channel."""
+        while True:
+            try:
+                await asyncio.sleep(15)
+                for item in await self.memory.take_due():
+                    await self._deliver_reminder(item)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("Reminder loop error", exc_info=True)
+
+    async def _deliver_reminder(self, item: dict):
+        late = time.time() - item["due"]
+        line = f"⏰ Reminder: {item['text']}"
+        if late > 300:
+            line += f" (that was due {human_duration(late)} ago, I was offline)"
+        spoken = f"Reminder: {item['text']}"
+        target = self._dm
+        if target is None:
+            target = await self._home_channel(self.config.home_channel_id) if self.config.home_channel_id else None
+        if target is not None:
+            try:
+                await target.send(line[:1900], allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                log.warning("Could not deliver a reminder (%s)", item["text"][:40])
+        if self.voice_presence.owner_in_channel():
+            self.voice_presence.say_soon(spoken)
 
     def _busy_line(self) -> str | None:
         now = time.time()
@@ -601,7 +672,7 @@ class WallE:
     def _wrap(self, situation: str, message: str | None = None, facts: str | None = None) -> str:
         """Add time-of-day and anti-repetition context to a prompt."""
         try:
-            clock = datetime.now(OWNER_TZ).strftime("%A %H:%M")
+            clock = datetime.now(OWNER_TZ).strftime("%A %Y-%m-%d %H:%M")
         except Exception:
             clock = None
         parts = []
@@ -609,6 +680,11 @@ class WallE:
             parts.append(f"[Owner's local time: {clock}]")
         if situation:
             parts.append(f"[Situation: {situation}]")
+        if self.memory.notes:
+            parts.append("[What you remember about the owner (long-term notes; use naturally, don't recite):\n" + self.memory.notes_block() + "]")
+        pending = self.memory.upcoming(OWNER_TZ, 5)
+        if pending:
+            parts.append("[Their pending reminders: " + " | ".join(pending) + "]")
         recent = self.store.state.recent_lines
         if recent:
             parts.append("[Lines you said recently; don't reuse their wording: " + " | ".join(recent) + "]")

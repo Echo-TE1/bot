@@ -100,7 +100,7 @@ class WallEConfig:
             active_window=_num("WALLE_ACTIVE_WINDOW_SECONDS", 120),
             gemini_min_interval=_num("WALLE_GEMINI_MIN_INTERVAL_SECONDS", 4),
             gemini_daily_limit=int(_num("WALLE_GEMINI_DAILY_LIMIT", 200)),
-            history_turns=max(1, _int("WALLE_HISTORY_TURNS", 12)),
+            history_turns=max(1, _int("WALLE_HISTORY_TURNS", 20)),
             home_channel_id=_int("WALLE_HOME_CHANNEL_ID", 1580052122949390357),
             chat_in_servers=_bool("WALLE_CHAT_IN_SERVERS", True),
             message_content=_bool("WALLE_MESSAGE_CONTENT", False),

@@ -9,14 +9,17 @@ UPLOAD = "upload_asset"
 SHOW = "show_assets"
 
 
+MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
 SERVER_TOOLS = ("kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "delete_channel")
 
 
-def declarations(assets: bool = True, server: bool = True) -> list[types.Tool]:
+def declarations(assets: bool = True, server: bool = True, memory: bool = True) -> list[types.Tool]:
     string, integer, array = types.Type.STRING, types.Type.INTEGER, types.Type.ARRAY
     boolean, obj = types.Type.BOOLEAN, types.Type.OBJECT
     user = types.Schema(type=string, description="The member: their name, @mention or user ID")
     found = []
+    if memory:
+        found += _memory_declarations(string, integer)
     if assets:
         found += _asset_declarations(string, integer, array)
     if server:
@@ -80,4 +83,33 @@ def _asset_declarations(string, integer, array):
                 "count": types.Schema(type=integer, description="How many of the newest to show, 1 to 5 (default 5)"),
             }),
         ),
+    ]
+
+
+def _memory_declarations(string, integer):
+    obj = types.Type.OBJECT
+    return [
+        types.FunctionDeclaration(
+            name="remember",
+            description=("Save a short fact about the owner or their projects to your long-term memory, so you still know it next week. Use it when they say "
+                         "'remember', or share something lasting (a preference, a project, a name, a plan). Not for passing chatter. Write it as one short sentence."),
+            parameters=types.Schema(type=obj, properties={"fact": types.Schema(type=string, description="One short sentence")}, required=["fact"])),
+        types.FunctionDeclaration(
+            name="forget", description="Delete saved memory notes that mention some words, when the owner asks you to forget something.",
+            parameters=types.Schema(type=obj, properties={"about": types.Schema(type=string, description="Words from the note to forget")}, required=["about"])),
+        types.FunctionDeclaration(
+            name="set_reminder",
+            description=("Set a reminder that messages the owner at a time. Give EITHER minutes_from_now OR at (their local time as YYYY-MM-DD HH:MM, 24-hour). "
+                         "Work times out from the owner's local time given in the message. Don't ask for a time you can reasonably work out."),
+            parameters=types.Schema(type=obj, properties={
+                "text": types.Schema(type=string, description="What to remind them about, short"),
+                "minutes_from_now": types.Schema(type=integer, description="Minutes from now"),
+                "at": types.Schema(type=string, description="Their local time, YYYY-MM-DD HH:MM"),
+            }, required=["text"])),
+        types.FunctionDeclaration(
+            name="list_reminders", description="List the owner's pending reminders.",
+            parameters=types.Schema(type=obj, properties={})),
+        types.FunctionDeclaration(
+            name="cancel_reminder", description="Cancel pending reminders that mention some words, or 'all'.",
+            parameters=types.Schema(type=obj, properties={"about": types.Schema(type=string)}, required=["about"])),
     ]
