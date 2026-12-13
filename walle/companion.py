@@ -100,6 +100,7 @@ class WallE:
         self.context_provider = None  # async () -> str with live bot data (set by main.py)
         self.tool_handler = None  # async (message, name, args, images) -> dict: runs the AI's upload/show tools (set by main.py)
         self._recent_images: list[tuple[float, discord.Attachment]] = []  # pictures the owner sent lately, for "upload that"
+        self._after_reply: dict[int, list] = {}  # message id -> coroutine functions to run once the reply is out
         self.action_handler = None  # async (message) -> bool: uploads/shows assets from plain-language requests (set by main.py)
 
     # --- setup -----------------------------------------------------------------
@@ -455,21 +456,35 @@ class WallE:
         else:
             where = f"in the #{getattr(message.channel, 'name', 'server')} channel of a server"
         can_act = self.tool_handler is not None  # server actions anywhere the owner talks to R2-B0; assets only in DMs/home
-        async with message.channel.typing():
-            line = await self.converse(
-                text, where=where, cancelled_kind=cancelled,
-                message=message if can_act else None, usable_images=usable, assets=plain,
-                pictures=await self._read_images(self._image_attachments(message)),
-            )
-        if line is None:
-            line = self._busy_line()
+        try:
+            async with message.channel.typing():
+                line = await self.converse(
+                    text, where=where, cancelled_kind=cancelled,
+                    message=message if can_act else None, usable_images=usable, assets=plain,
+                    pictures=await self._read_images(self._image_attachments(message)),
+                )
             if line is None:
+                line = self._busy_line()
+                if line is None:
+                    return
+                await self._deliver(line, message.channel, reference=None if plain else message, remember=False)
                 return
-            await self._deliver(line, message.channel, reference=None if plain else message, remember=False)
-            return
-        if spoken:  # start the speech request first so it runs while the text is being sent and saved
-            self.voice_presence.say_soon(line)
-        await self._deliver(line, message.channel, reference=None if plain else message)
+            if spoken:  # start the speech request first so it runs while the text is being sent and saved
+                self.voice_presence.say_soon(line)
+            await self._deliver(line, message.channel, reference=None if plain else message)
+        finally:
+            await self._flush_after(message.id)  # asset cards the AI asked for follow its comment
+
+    def after_reply(self, message_id: int, send):
+        """Run `send()` (an async function) right after the reply to this message is sent, so the AI's comment comes first."""
+        self._after_reply.setdefault(message_id, []).append(send)
+
+    async def _flush_after(self, message_id: int):
+        for send in self._after_reply.pop(message_id, []):
+            try:
+                await send()
+            except Exception:
+                log.warning("A follow-up message failed", exc_info=True)
 
     async def converse(self, text: str, where: str = "in your DMs", cancelled_kind: str | None = "auto", *,
                        message: discord.Message | None = None, usable_images: list | None = None,

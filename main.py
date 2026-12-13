@@ -10,13 +10,14 @@ import re
 import signal
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import discord
 from aiohttp import ClientError, ClientSession, ClientTimeout, FormData, web
 from discord import app_commands
 from PIL import Image
 from pymongo import AsyncMongoClient
+from pymongo.errors import DuplicateKeyError
 
 import chat_actions
 import serveractions
@@ -409,6 +410,66 @@ async def owned(asset_id: str):
     return row, live
 
 
+async def claim_once(key: str, seconds: int = 120) -> bool:
+    """True for the first caller in the window. If two copies of the bot briefly run side by side (a redeploy), both see the
+    same Discord message; only one of them gets to act on it."""
+    now = time.time()
+    try:
+        await db.claims.insert_one({"_id": key, "at": now})
+    except DuplicateKeyError:
+        res = await db.claims.update_one({"_id": key, "at": {"$lt": now - seconds}}, {"$set": {"at": now}})
+        return res.modified_count == 1
+    if now % 20 < 1:  # tidy up old claims once in a while
+        await db.claims.delete_many({"at": {"$lt": now - 3600}})
+    return True
+
+
+async def archive_assets(rows: list[dict]) -> str:
+    """Archive tracked group assets on Roblox (it has no permanent delete; archived assets can be restored)."""
+    done, problems = [], []
+    for row in rows:
+        label = f"{row.get('name', '?')[:40]} ({row['asset_id']})"
+        try:
+            await owned(row["asset_id"])  # Roblox must confirm the group owns it
+            await roblox("POST", f"assets/{row['asset_id']}:archive")
+            await assets.update_one({"_id": row["_id"]}, {"$set": {"status": "Archived", "notice_pending": False}})
+            try:
+                await asset_log.update_status(row.get("archive_message_id"), "Archived", name=row.get("name"), type=row.get("type"),
+                                              access=row.get("requested_access"), user_id=row.get("recipient"),
+                                              asset_id=row["asset_id"], group_id=GROUP)
+            except Exception:
+                log.warning("Could not update the asset log for an archived asset", exc_info=True)
+            done.append(label)
+        except ValueError as exc:
+            problems.append(f"{label}: {exc}")
+        except Exception:
+            log.warning("Archive failed", exc_info=True)
+            problems.append(f"{label}: failed, try again later")
+    lines = []
+    if done:
+        lines.append("🗑️ **Archived:** " + ", ".join(done) + "\nRoblox archives instead of deleting: they're gone from the website and experiences, and can be restored.")
+    lines += [f"⚠️ {p}" for p in problems]
+    return "\n".join(lines) or "Nothing was archived."
+
+
+async def restore_assets(rows: list[dict]) -> str:
+    done, problems = [], []
+    for row in rows:
+        label = f"{row.get('name', '?')[:40]} ({row['asset_id']})"
+        try:
+            check_asset_id(row["asset_id"])
+            await roblox("POST", f"assets/{row['asset_id']}:restore")
+            await assets.update_one({"_id": row["_id"]}, {"$set": {"status": "Uploaded; moderation unverified"}})
+            done.append(label)
+        except ValueError as exc:
+            problems.append(f"{label}: {exc}")
+        except Exception:
+            log.warning("Restore failed", exc_info=True)
+            problems.append(f"{label}: failed, try again later")
+    lines = (["♻️ **Restored:** " + ", ".join(done)] if done else []) + [f"⚠️ {p}" for p in problems]
+    return "\n".join(lines) or "Nothing was restored."
+
+
 async def authorized(i: discord.Interaction):
     if i.user.id not in ALLOWED:
         await reply(i, "Access denied", "Only authorized accounts can use this app.", discord.Color.red())
@@ -474,11 +535,16 @@ async def submit_upload(user_id: int, attachment: discord.Attachment, access: st
         fmt = read_image(data)
         preview = make_preview(data)
 
+    claim = f"upload:{attachment.id}:{kind}:{access}:{name or ''}"
+    if not await claim_once(claim, 120):
+        raise ValueError("That file was just sent for upload already.")
+
     # Conservative monthly upload allowance. Counted only for valid images.
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     async with upload_lock:
         usage = await db.usage.find_one({"_id": month}) or {}
         if usage.get("bytes", 0) + attachment.size > MONTHLY_UPLOAD_BUDGET:
+            await db.claims.delete_one({"_id": claim})
             raise ValueError("Monthly upload budget reached.")
         await db.usage.update_one({"_id": month}, {"$inc": {"bytes": attachment.size}}, upsert=True)
 
@@ -506,6 +572,7 @@ async def submit_upload(user_id: int, attachment: discord.Attachment, access: st
         if not operation or not operation.startswith("operations/"):
             raise RuntimeError("Roblox did not return an operation ID.")
     except Exception as exc:
+        await db.claims.delete_one({"_id": claim})  # it didn't go through, so a retry is allowed
         await upload_log.update(log_id, "failed", detail=str(exc)[:300], **log_info)
         try:  # nothing was uploaded, so give the monthly allowance back
             await db.usage.update_one({"_id": month}, {"$inc": {"bytes": -attachment.size}})
@@ -542,7 +609,13 @@ async def upload(i: discord.Interaction, attachment: discord.Attachment, access:
 async def check_operations():
     async for job in jobs.find({"state": "pending"}).sort("checked_at", 1).limit(10):
         try:
-            await jobs.update_one({"_id": job["_id"]}, {"$set": {"checked_at": datetime.now(timezone.utc)}})
+            now = datetime.now(timezone.utc)
+            claimed = await jobs.update_one(  # only one copy of the bot may handle a job at a time
+                {"_id": job["_id"], "state": "pending",
+                 "$or": [{"checked_at": {"$exists": False}}, {"checked_at": {"$lt": now - timedelta(seconds=20)}}]},
+                {"$set": {"checked_at": now}})
+            if claimed.modified_count != 1:
+                continue
             result = await roblox("GET", job["operation"])
             if not result.get("done"):
                 continue
@@ -598,12 +671,24 @@ async def check_moderation():
 
 async def send_notifications():
     async for row in assets.find({"notice_pending": True}).limit(10):
+        now = time.time()
+        got = await assets.update_one({"_id": row["_id"], "notice_pending": True,
+                                       "$or": [{"claimed_at": {"$exists": False}}, {"claimed_at": {"$lt": now - 120}}]},
+                                      {"$set": {"claimed_at": now}})
+        if got.modified_count != 1:
+            continue
         text = f"{row['name']} ({row['asset_id']}): {row['status']}."
         text += f"\n\n*{await walle.flavor('success' if row['status'] == 'Approved' else 'failure', 'upload moderation', text)}*"
         if await notify(text, row.get("recipient", OWNER)) is not False:
             await assets.update_one({"_id": row["_id"]}, {"$set": {"notice_pending": False}})
         await asyncio.sleep(1)
     async for job in jobs.find({"state": "notification"}).limit(10):
+        now = time.time()
+        got = await jobs.update_one({"_id": job["_id"], "state": "notification",
+                                     "$or": [{"claimed_at": {"$exists": False}}, {"claimed_at": {"$lt": now - 120}}]},
+                                    {"$set": {"claimed_at": now}})
+        if got.modified_count != 1:
+            continue
         text = job["message"] + f"\n\n*{await walle.flavor('failure' if job.get('result') == 'failed' else 'success', 'upload', job['message'])}*"
         if await notify(text, job.get("recipient", OWNER)) is not False:
             await jobs.update_one({"_id": job["_id"]}, {"$set": {"state": "done"}})
@@ -819,10 +904,44 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
         if not rows:
             return {"ok": False, "summary": "No matching assets found."}
         embeds, files = cards(rows)
-        await message.channel.send(embeds=embeds, files=files, reference=message, mention_author=False,
-                                   allowed_mentions=discord.AllowedMentions.none())
+
+        async def send_cards():
+            await message.channel.send(embeds=embeds, files=files, mention_author=False,
+                                       allowed_mentions=discord.AllowedMentions.none())
+
+        walle.after_reply(message.id, send_cards)  # the cards follow the AI's comment, not the other way round
         listing = "; ".join(f"{r.get('name', '?')[:40]} (ID {r['asset_id']}, {r.get('status')})" for r in rows)
-        return {"ok": True, "summary": f"Showed {len(rows)} asset card(s) in the chat: {listing}."}
+        return {"ok": True, "summary": (f"{len(rows)} asset card(s) will appear right after your reply: {listing}. "
+                                        "Write your comment as an intro to them, and don't describe each card; they follow it.")}
+    if name in ("delete_asset", "restore_asset"):
+        archiving = name == "delete_asset"
+        query: dict = {"group_id": GROUP}
+        ids = [str(i) for i in (args.get("asset_ids") or []) if str(i).isdigit()][:10]
+        if ids:
+            query["asset_id"] = {"$in": ids}
+        elif args.get("name"):
+            query["name"] = {"$regex": re.escape(str(args["name"])[:80]), "$options": "i"}
+        else:
+            return {"ok": False, "summary": "Ask which asset: I need an asset ID or part of its name."}
+        if archiving:
+            query["status"] = {"$ne": "Archived"}
+        else:
+            query["status"] = "Archived"
+        rows = await assets.find(query).sort("_id", -1).limit(6).to_list(length=6)
+        if not rows:
+            return {"ok": False, "summary": "No matching " + ("tracked assets" if archiving else "archived assets") + " found."}
+        if len(rows) > 5 and not ids:
+            return {"ok": False, "summary": "That matches too many assets. Ask them to be more specific or give asset IDs."}
+        if not archiving:
+            return {"ok": True, "summary": await restore_assets(rows)}
+        embed = discord.Embed(
+            title=f"Archive {len(rows)} asset{'s' if len(rows) != 1 else ''}?",
+            description="\n".join(f"• {r.get('name', '?')[:50]} (`{r['asset_id']}`, {r.get('type')})" for r in rows)
+                        + "\n\nThey disappear from the website and from experiences that use them. This can be restored later.",
+            color=discord.Color.red(),
+        )
+        return await serveractions.ask(message, ALLOWED, "Roblox archives assets instead of deleting them. Press **Archive** to do it.",
+                                       lambda: archive_assets(rows), embed=embed, label="Archive", icon="🗑️")
     return {"ok": False, "summary": "Unknown tool."}
 
 
@@ -913,18 +1032,25 @@ async def edit(i: discord.Interaction, asset_id: str, name: str = "", descriptio
     await reply(i, "Edit submitted", f"Asset ID: `{asset_id}`\nRoblox accepted the request.", discord.Color.orange(), flavor="success")
 
 
-@tree.command(name="delete", description="Get instructions to archive a tracked asset")
+@tree.command(name="delete", description="Archive a tracked asset (Roblox has no permanent delete)")
 @everywhere
 async def delete(i: discord.Interaction, asset_id: str):
     if not await authorized(i):
         return
-    await owned(asset_id)
-    await reply(
-        i, "Manual action required",
-        f"Roblox doesn't allow archiving through this bot. Archive asset `{asset_id}` in Creator Hub. "
-        "Archiving may affect experiences that use it.",
-        discord.Color.orange(),
-    )
+    row, _ = await owned(asset_id)
+    await reply(i, "Asset archived", await archive_assets([row]), discord.Color.orange(), flavor="success")
+
+
+@tree.command(name="restore", description="Restore an archived asset")
+@everywhere
+async def restore(i: discord.Interaction, asset_id: str):
+    if not await authorized(i):
+        return
+    check_asset_id(asset_id)
+    row = await assets.find_one({"asset_id": asset_id, "group_id": GROUP})
+    if not row:
+        raise ValueError("Asset not tracked by this bot for your group.")
+    await reply(i, "Asset restored", await restore_assets([row]), discord.Color.orange(), flavor="success")
 
 
 walle_commands.setup(tree, walle, authorized=authorized, everywhere=everywhere, allowed=ALLOWED)

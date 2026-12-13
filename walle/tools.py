@@ -7,6 +7,8 @@ from google.genai import types
 
 UPLOAD = "upload_asset"
 SHOW = "show_assets"
+DELETE = "delete_asset"
+RESTORE = "restore_asset"
 
 
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
@@ -81,6 +83,26 @@ def _asset_declarations(string, integer, array):
                 "name": types.Schema(type=string, description="Part of the asset name to search for"),
                 "kind": types.Schema(type=string, enum=["Decal", "Image", "Audio"], description="Only this kind, if they said"),
                 "count": types.Schema(type=integer, description="How many of the newest to show, 1 to 5 (default 5)"),
+            }),
+        ),
+        types.FunctionDeclaration(
+            name=DELETE,
+            description=(
+                "Delete (archive) the owner's uploaded group assets. Roblox only archives: the asset disappears from the website and from "
+                "experiences, and can be restored later. Give asset IDs, or part of the name. The owner must press an Archive button first, "
+                "so say it's waiting for their tap."
+            ),
+            parameters=types.Schema(type=types.Type.OBJECT, properties={
+                "asset_ids": types.Schema(type=array, items=types.Schema(type=string), description="Asset IDs to archive"),
+                "name": types.Schema(type=string, description="Part of the asset name, if they didn't give IDs"),
+            }),
+        ),
+        types.FunctionDeclaration(
+            name=RESTORE,
+            description="Restore archived (deleted) assets so they work again. Give asset IDs or part of the name.",
+            parameters=types.Schema(type=types.Type.OBJECT, properties={
+                "asset_ids": types.Schema(type=array, items=types.Schema(type=string)),
+                "name": types.Schema(type=string),
             }),
         ),
     ]

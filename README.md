@@ -190,3 +190,11 @@ Every WARNING and ERROR line that goes to Render's log is also posted in channel
 ### Memory and reminders
 
 The AI keeps short notes about you (ask it to "remember ..." or "forget ...") and sets reminders ("remind me in 20 minutes to ..."). Both are stored in MongoDB (`walle_memory`, `walle_reminders`) and survive restarts. Reminders arrive by DM, and are spoken if you're in the voice channel; one that came due while the bot was offline is sent when it returns. Up to 60 notes and 40 pending reminders. `WALLE_HISTORY_TURNS` (default 20) sets how many recent turns the AI sees.
+
+### Deleting assets
+
+Roblox has no permanent delete for assets, only archiving: an archived asset disappears from the website and from experiences, and `restore` brings it back. `/delete <asset id>` and `/restore <asset id>` do this, and the AI can too ("delete my red decal"): it posts an **Archive** button first and nothing happens until you press it. The API key needs the `asset:write` permission.
+
+### Duplicate protection
+
+Each upload is claimed in the database (keyed on the attached file), and the background jobs are claimed per job, so two copies of the bot running side by side during a redeploy can't both upload or both announce the same asset.
