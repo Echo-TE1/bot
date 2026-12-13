@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>July's Banana Tree</title>
+<link rel="stylesheet" href="/activity/style.css">
+</head>
+<body data-client-id="__CLIENT_ID__">
+<div id="app">
+  <header>
+    <div class="brand">🐒 <span>July's Banana Tree</span></div>
+    <div id="season" class="chip" hidden></div>
+  </header>
+  <section id="stats">
+    <div class="stat"><b id="rank">-</b><small>rank</small></div>
+    <div class="stat"><b id="score">0</b><small>points</small></div>
+    <div class="stat"><b id="found">0/48</b><small>types</small></div>
+  </section>
+  <div id="bar"><div id="barfill"></div></div>
+  <div id="next"></div>
+  <nav>
+    <button class="tab on" data-tab="tree">Tree</button>
+    <button class="tab" data-tab="dex">Collection</button>
+  </nav>
+  <main id="tree" class="pane on">
+    <div id="stage">
+      <button id="treebtn" aria-label="Shake the tree"><span id="treeimg">🌴</span></button>
+      <div id="fall"></div>
+    </div>
+    <button id="shake" class="big">Shake the tree</button>
+    <div id="result" hidden></div>
+    <ul id="log"></ul>
+  </main>
+  <main id="dex" class="pane">
+    <div id="grid"></div>
+    <div id="detail"></div>
+  </main>
+  <div id="msg" hidden></div>
+</div>
+<script src="/activity/discord-sdk.js"></script>
+<script src="/activity/app.js"></script>
+</body>
+</html>

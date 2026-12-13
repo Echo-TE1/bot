@@ -237,3 +237,29 @@ class DexView(discord.ui.View):
                 await self.message.edit(view=None)
             except discord.HTTPException:
                 pass
+
+
+def catalog() -> dict:
+    """Everything the in-app game needs to draw the collection: materials, ripeness levels and every type."""
+    total_w = sum(m[2] for m in MATERIALS)
+    return {
+        "materials": [{"key": k, "label": label or "Plain", "emoji": emoji, "colour": f"#{colour:06x}", "mult": mult,
+                       "odds": round(100 * w / total_w, 2)} for k, label, w, mult, emoji, colour in MATERIALS],
+        "ripeness": [{"key": k, "label": label, "base": base} for k, label, w, base in RIPENESS],
+        "types": [{"key": k, "name": name_of(k), "emoji": emoji_of(k), "value": value_of(k)} for k in ALL_KEYS],
+        "ranks": [{"at": at, "name": name} for at, name in RANKS],
+        "cooldown": COOLDOWN_SECONDS,
+    }
+
+
+def state_of(doc: dict) -> dict:
+    """A user's progress as plain JSON."""
+    counts = {k: int(v) for k, v in (doc.get("counts") or {}).items() if k in ALL_KEYS and v}
+    score = int(doc.get("score", 0))
+    nxt = next_rank(score)
+    best = doc.get("best") or {}
+    return {
+        "score": score, "total": int(doc.get("total", 0)), "counts": counts, "discovered": len(counts),
+        "types": TOTAL_TYPES, "rank": rank_for(score), "next": ({"name": nxt[0], "in": nxt[1]} if nxt else None),
+        "best": best.get("key") if best.get("key") in ALL_KEYS else None,
+    }

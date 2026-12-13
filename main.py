@@ -19,6 +19,7 @@ from PIL import Image
 from pymongo import AsyncMongoClient
 from pymongo.errors import DuplicateKeyError
 
+import activity
 import bananas
 import chat_actions
 import serveractions
@@ -145,6 +146,27 @@ guard = CrashGuard(
 )
 
 
+async def sync_global_commands():
+    """tree.sync(), but keeping the Activity's launch command. Discord adds that command when Activities are turned on,
+    and refuses a bulk update that leaves it out (error 50240), so we send it back along with ours."""
+    app_id = bot.application_id
+    try:
+        existing = await bot.http.get_global_commands(app_id)
+    except discord.HTTPException:
+        existing = []
+    entry = [c for c in existing if c.get("type") == 4]  # PRIMARY_ENTRY_POINT
+    if not entry:
+        await tree.sync()
+        return
+    payload = [c.to_dict(tree) for c in tree.get_commands()]
+    for c in entry:
+        keep = {k: c[k] for k in ("name", "description", "type", "handler", "integration_types", "contexts",
+                                   "name_localizations", "description_localizations", "default_member_permissions", "nsfw") if k in c}
+        payload.append(keep)
+    await bot.http.bulk_upsert_global_commands(app_id, payload=payload)
+    log.info("Kept the Activity launch command while syncing")
+
+
 async def sync_commands_if_changed():
     """Upload slash commands only when they changed; Discord rate limits re-syncing."""
     payload = sorted((c.to_dict(tree) for c in tree.get_commands()), key=lambda c: c["name"])
@@ -159,7 +181,7 @@ async def sync_commands_if_changed():
     if record and record.get("hash") == digest:
         log.info("Slash commands unchanged; skipping sync")
         return
-    await tree.sync()
+    await sync_global_commands()
     await db.runtime.update_one(
         {"_id": key},
         {"$set": {"hash": digest, "synced": datetime.now(timezone.utc)}},
@@ -1143,8 +1165,13 @@ def bot_state() -> str:
     return supervisor.state if supervisor else "starting"
 
 
+activity_app = activity.Activity(db, ALLOWED, claim_once, walle.today, lambda: bot.application_id)
+
+
 async def health(request):
     """Lightweight and always 200 (also during a Discord cooldown). It never touches Discord."""
+    if "frame_id" in request.query or "instance_id" in request.query:
+        return await activity_app.page(request)  # Discord opens the Activity at "/" with these in the address
     now = time.monotonic()
     idle = now - _last_health[0]
     _last_health[0] = now
@@ -1166,6 +1193,7 @@ async def start_web():
     app.router.add_get("/", health)
     app.router.add_get("/health", health)
     app.router.add_get("/ready", readiness)
+    activity_app.register(app)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", env_number("PORT", 10000, int, 1)).start()
@@ -1213,6 +1241,7 @@ async def main():
         await guard.record_fatal(exc)
         raise
     finally:
+        await activity_app.close()
         await runner.cleanup()
         await db.client.close()
 

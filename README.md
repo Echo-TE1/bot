@@ -219,3 +219,13 @@ July notices the date (in the owner's time zone, `OWNER_TZ`) and gets festive. E
 ### Full assistant
 
 July answers anything (explanations, code, writing, Roblox, planning, advice, brainstorming), not only bot tasks, and suggests new ideas without being asked. Replies are short for chit-chat and up to `WALLE_CHAT_REPLY_CHARS` (default 1500) for real questions, with code kept in code blocks exactly as written. He can't browse the web, so recent facts may be out of date.
+
+### Banana Activity
+
+July's banana tree also runs as a Discord Activity (like the apps in the Activities shelf): shake the tree, watch the banana drop, and browse the 48-type collection. It uses the same data as `/banana`. Only the allowed users can play.
+
+Setup in the Discord Developer Portal (your application):
+1. **Activities** > turn on **Enable Activities** (Discord adds a launch command).
+2. **Activities > URL Mappings**: prefix `/`, target `bot-mvm4.onrender.com` (your Render host, no `https://`).
+3. **OAuth2**: copy the **Client Secret** into Render as `DISCORD_CLIENT_SECRET`.
+4. In Discord, open a voice channel, tap the rocket/Activities button and pick July. The bot's page is `/` with `frame_id` in the address; plain `/` still answers 204 for the uptime pinger.
