@@ -198,6 +198,92 @@ def _count(args: dict, key: str, low: int, high: int) -> int | None:
         raise Refusal(f"{key} should be a number.")
 
 
+
+def _overview(guild: discord.Guild, bot: discord.Client) -> str:
+    """A compact picture of the server for the AI: structure, roles and what July may do here."""
+    owner = guild.owner
+    out = [f"Server: {guild.name} (ID {guild.id}). Owner: {getattr(owner, 'name', None) or guild.owner_id}. "
+           f"Members: {guild.member_count}. Created {guild.created_at:%Y-%m-%d}. Boost level {guild.premium_tier} ({guild.premium_subscription_count} boosts). "
+           f"Emojis: {len(guild.emojis)}, stickers: {len(guild.stickers)}."]
+    if guild.description:
+        out.append(f"Description: {guild.description[:200]}")
+    if guild.features:
+        out.append("Features: " + ", ".join(sorted(f.lower() for f in guild.features)[:12]))
+    me = guild.me
+    if me is not None:
+        perms = me.guild_permissions
+        have = [n for n in ("administrator", "manage_guild", "manage_channels", "manage_roles", "kick_members", "ban_members",
+                            "moderate_members", "manage_messages", "manage_threads", "mute_members") if getattr(perms, n)]
+        out.append("July's permissions here: " + (", ".join(have) or "none of the moderation ones") + ".")
+    out.append("Channels:")
+    loose = [c for c in guild.channels if not isinstance(c, discord.CategoryChannel) and c.category is None]
+
+    def line(c) -> str:
+        topic = getattr(c, "topic", None)
+        return f"  - {c.name} ({_kind_of(c)}, ID {c.id})" + (f": {topic[:70]}" if topic else "")
+
+    for c in sorted(loose, key=lambda c: c.position):
+        out.append(line(c))
+    for cat in sorted(guild.categories, key=lambda c: c.position):
+        out.append(f"- Category {cat.name} (ID {cat.id})")
+        out.extend(line(c) for c in sorted(cat.channels, key=lambda c: c.position))
+    roles = [r for r in sorted(guild.roles, key=lambda r: -r.position) if not r.is_default()]
+    out.append(f"Roles ({len(roles)}), highest first: " + ", ".join(
+        f"{r.name}{' (bot)' if r.managed else ''}" + (f" [{len(r.members)}]" if r.members else "") for r in roles[:40]))
+    text = "\n".join(out)
+    return text[:6000] + ("\n(cut: the server is big)" if len(text) > 6000 else "")
+
+
+async def _members(guild: discord.Guild, args: dict) -> str:
+    limit = _count(args, "limit", 1, 25) or 15
+    query = str(args.get("query") or "").strip()
+    role_name = str(args.get("role") or "").strip().lower().lstrip("@")
+    pool = list(guild.members)
+    if role_name:
+        role = next((r for r in guild.roles if r.name.lower() == role_name), None) or \
+            next((r for r in guild.roles if role_name in r.name.lower() and not r.is_default()), None)
+        if role is None:
+            raise Refusal(f"There's no role called \"{args.get('role')}\".")
+        pool = list(role.members)
+    if query:
+        found = _ID.search(query)
+        needle = query.lstrip("@").lower()
+        pool = [m for m in pool if (found and m.id == int(found.group())) or needle in m.name.lower() or needle in m.display_name.lower()]
+        if not pool and not role_name:
+            try:
+                pool = await guild.query_members(query=needle[:100], limit=limit, cache=True)
+            except Exception:
+                pool = []
+    if not pool:
+        return "No matching members that I can see." + ("" if guild.chunked else " (I can only see a part of the member list.)")
+    rows = [f"- {m.display_name} (@{m.name}, ID {m.id}){' [bot]' if m.bot else ''}, top role {m.top_role.name}, joined "
+            f"{m.joined_at:%Y-%m-%d}" if m.joined_at else f"- {m.display_name} (@{m.name}, ID {m.id})" for m in pool[:limit]]
+    note = "" if guild.chunked else " I can only see part of the member list, so the real number may be bigger."
+    return f"{len(pool)} matching member(s) (server has {guild.member_count}).{note}\n" + "\n".join(rows)
+
+
+async def _read_channel(guild: discord.Guild, bot: discord.Client, args: dict) -> str:
+    channel = _find_channel(guild, args.get("channel"))
+    if not hasattr(channel, "history"):
+        raise Refusal(f"{channel.name} isn't a channel with messages I can read.")
+    limit = _count(args, "limit", 1, 15) or 10
+    lines = []
+    try:
+        async for m in channel.history(limit=limit):
+            who = "me (July)" if m.author.id == bot.user.id else m.author.display_name
+            text = (m.content or "").replace("\n", " ").strip()
+            if m.attachments:
+                text += f" [{len(m.attachments)} attachment(s)]"
+            if m.embeds and not text:
+                text = "[embed]"
+            lines.append(f"- {m.created_at:%m-%d %H:%M} {who}: {text[:200]}")
+    except discord.Forbidden:
+        raise _forbidden(f"read #{channel.name}")
+    if not lines:
+        return f"#{channel.name} has no messages I can see."
+    return f"Latest messages in #{channel.name}, newest first:\n" + "\n".join(lines)
+
+
 async def run(name: str, args: dict, message: discord.Message, bot: discord.Client, allowed: frozenset,
               home_channel_id: int, keep_channels: frozenset) -> dict:
     """Execute one tool. Always returns {"ok", "summary"}; refusals come back as ok=False with the reason."""
@@ -205,6 +291,15 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
         guild = guild_for(bot, message, home_channel_id)
         reason = _reason(message)
         protected = allowed
+
+        if name == "server_overview":
+            return {"ok": True, "summary": _overview(guild, bot)}
+
+        if name == "list_members":
+            return {"ok": True, "summary": await _members(guild, args)}
+
+        if name == "read_channel":
+            return {"ok": True, "summary": await _read_channel(guild, bot, args)}
 
         if name in ("kick_member", "ban_member"):
             ban = name == "ban_member"

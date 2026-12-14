@@ -237,3 +237,7 @@ Messages the owner posts in channel `WALLE_INSTRUCTIONS_CHANNEL_ID` are standing
 - A saved message gets a 🐒 reaction. If it can't be saved (empty, over 1000 characters, or the 40-instruction / 6000-character memory is full) July replies in the channel with `save failed: ...`.
 - Needs View Channel, Read Message History, Add Reactions and Send Messages in that channel, and the Message Content intent.
 - Only the allowed users' messages count. Instructions apply to the owner's chats, not the other trusted user's.
+
+### Seeing the server
+
+Ask July about your server and he can look: `server_overview` (name, owner, member count, every category and channel with type and topic, roles and his own permissions), `list_members` (search by name or list a role) and `read_channel` (the latest 15 messages of a channel). All read-only, and only for the owner. The server is the one you're talking in (or the home channel's server in DMs). Members he can't see without the Server Members intent show as a partial list. He needs View Channel and Read Message History in a channel to read it.

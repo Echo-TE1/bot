@@ -15,7 +15,7 @@ RESTORE = "restore_asset"
 
 
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
-SERVER_TOOLS = ("kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
+SERVER_TOOLS = ("server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
 
 
 def declarations(assets: bool = True, server: bool = True, memory: bool = True, bananas: bool = True) -> list[types.Tool]:
@@ -41,6 +41,26 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
         found += _asset_declarations(string, integer, array)
     if server:
         found += [
+            types.FunctionDeclaration(
+                name="server_overview",
+                description=("Look at the server: its name, owner, member count, boosts, every category and channel (with type and topic), "
+                             "every role and the bot's own permissions. Use it whenever they ask about their server, what channels or roles it has, "
+                             "how it is set up, or before suggesting changes to it. Read-only.")),
+            types.FunctionDeclaration(
+                name="list_members",
+                description=("Look up members of the server: search by name, or list the members of a role. Gives names, IDs, top role and join date. "
+                             "Read-only. Only members the bot can see are included."),
+                parameters=types.Schema(type=obj, properties={
+                    "query": types.Schema(type=string, description="Part of a name, or a user ID"),
+                    "role": types.Schema(type=string, description="Role name: list the members who have it"),
+                    "limit": types.Schema(type=integer, description="How many, up to 25 (default 15)")})),
+            types.FunctionDeclaration(
+                name="read_channel",
+                description=("Read the latest messages of a channel in the server (up to 15), to see what was said there. Read-only. "
+                             "Use it when they ask what is happening in a channel or to look at a channel's recent messages."),
+                parameters=types.Schema(type=obj, properties={
+                    "channel": types.Schema(type=string, description="Channel name, #mention or ID"),
+                    "limit": types.Schema(type=integer, description="How many messages, 1 to 15 (default 10)")}, required=["channel"])),
             types.FunctionDeclaration(
                 name="kick_member", description="Kick a member out of the server (they can rejoin). The owner must press a Confirm button before it happens.",
                 parameters=types.Schema(type=obj, properties={"user": user, "reason": types.Schema(type=string)}, required=["user"])),
