@@ -137,6 +137,8 @@ class WallE:
         self.context_provider = None  # async () -> str with live bot data (set by main.py)
         self.tool_handler = None  # async (message, name, args, images) -> dict: runs the AI's upload/show tools (set by main.py)
         self._recent_images: list[tuple[float, discord.Attachment]] = []  # pictures the owner sent lately, for "upload that"
+        self._runtime = db.runtime
+        self.alt_access = True  # the other trusted user (the owner's alt) gets the same access as the owner; /alt turns it off
         self.guest_ids: frozenset = frozenset()  # other trusted users: in their own DMs they get asset help only (set by main.py)
         self._guest_chat: dict[int, dict] = {}   # their short, in-memory chat so follow-ups work; never saved
         self._after_reply: dict[int, list] = {}  # message id -> coroutine functions to run once the reply is out
@@ -195,7 +197,7 @@ class WallE:
             if self.instructions.mine(message.channel.id):
                 await self._safely(self.instructions.save(message))  # the instructions channel is for saving, not chatting
                 return
-            if message.author.id != self.owner_id:
+            if not self.acts_as_owner(message.author.id):
                 if message.guild is None and message.author.id in self.guest_ids:
                     await self._safely(self.on_guest_message(message))
                 return  # nobody else can talk to July
@@ -223,8 +225,30 @@ class WallE:
             if self.instructions.enabled:
                 await self._safely(self.instructions.scan())  # catch anything deleted or edited while disconnected
 
+    def acts_as_owner(self, user_id: int) -> bool:
+        """The owner, or their alt while the alt's owner access is on."""
+        return user_id == self.owner_id or (user_id in self.guest_ids and self.alt_access)
+
+    def is_guest(self, user_id: int) -> bool:
+        """A trusted user with asset help only: the alt while its owner access is off."""
+        return user_id in self.guest_ids and not self.alt_access
+
+    async def set_alt_access(self, enabled: bool):
+        self.alt_access = enabled
+        try:
+            await self._runtime.update_one({"_id": "alt_access"}, {"$set": {"enabled": enabled}}, upsert=True)
+        except Exception:
+            log.warning("Could not save the alt access setting", exc_info=True)
+            raise
+
     async def start(self):
         if self.enabled and not self._loaded:
+            try:
+                doc = await self._runtime.find_one({"_id": "alt_access"})
+                if doc is not None:
+                    self.alt_access = bool(doc.get("enabled", True))
+            except Exception:
+                log.warning("Could not read the alt access setting; leaving it on", exc_info=True)
             await self.store.load()
             await self.memory.load()
             self._loaded = True

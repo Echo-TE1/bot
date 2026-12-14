@@ -2,6 +2,7 @@
 
 import re
 import time
+import typing
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
@@ -120,7 +121,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         # Outside DMs and the home channel the cards, previews and buttons are private to you, so nobody else in that server sees them.
         in_safe_place = i.guild is None or walle.is_home(i.channel_id or 0)
         msg = InteractionMessage(i, private or not in_safe_place, [attachment] if attachment else [])
-        guest = i.user.id != walle.owner_id  # the other trusted user: assets only, never the owner's chat
+        guest = walle.is_guest(i.user.id)  # the alt while its owner access is off: assets only, never the owner's chat
         try:
             usable = walle._image_attachments(msg)
             pictures = await walle._read_images(usable)
@@ -138,6 +139,32 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
                 await walle.record(line)
         finally:
             await walle._flush_after(msg.id)  # cards the AI asked for follow its answer
+
+    @tree.command(name="alt", description="Turn the alt account's owner access on or off")
+    @everywhere
+    @app_commands.describe(access="on: your alt gets July's full access like you. off: asset help only. status: just show it")
+    async def alt(i: discord.Interaction, access: typing.Literal["on", "off", "status"] = "status"):
+        if not await authorized(i):
+            return
+        if i.user.id != walle.owner_id:
+            await i.followup.send(embed=card("Only the main account", "Only the owner account can change the alt's access, "
+                                             "so the alt can't switch it back on by itself."), ephemeral=True)
+            return
+        if not walle.guest_ids:
+            await i.followup.send(embed=card("No alt set", "There is no second trusted account."), ephemeral=True)
+            return
+        if access in ("on", "off"):
+            try:
+                await walle.set_alt_access(access == "on")
+            except Exception:
+                await i.followup.send(embed=card("Could not save it", "The change did not stick (database error). Try again."), ephemeral=True)
+                return
+        names = ", ".join(f"<@{u}>" for u in sorted(walle.guest_ids))
+        if walle.alt_access:
+            body = f"{names} has **owner access**: July talks to them like you, with memory, bananas, server tools and everything."
+        else:
+            body = f"{names} has **limited access**: only asset help in their own DMs and `/ask`. Nothing of yours is shared with them."
+        await i.followup.send(embed=card("🐒 Alt access: " + ("on" if walle.alt_access else "off"), body), ephemeral=True)
 
     @tree.command(name="mood", description="Show July's current mood")
     @everywhere

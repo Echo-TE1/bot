@@ -798,6 +798,8 @@ def _runtime_facts() -> str:
         if walle.instructions.enabled:
             lines.append(f"Instructions channel: {len(walle.instructions.items)} standing instruction(s) in mind "
                          "(the owner writes them in that channel; delete a message there and it is forgotten).")
+        if walle.guest_ids:
+            lines.append(f"Alt account: {'has owner access' if walle.alt_access else 'limited to asset help (turned off with /alt)'}.")
         lines.append(f"Memory: {len(walle.memory.notes)} saved notes, {len(walle.memory.reminders)} pending reminders. Chat history kept: last {c.history_turns} turns.")
     ev = seasons.current(walle.today())
     if ev:
@@ -1118,7 +1120,7 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
 
 
 walle.tool_handler = walle_tool
-walle.guest_ids = ALLOWED - {OWNER}  # the other trusted user gets asset help in their own DMs
+walle.guest_ids = ALLOWED - {OWNER}  # the owner's alt: full access while /alt is on, asset help only when it's off
 
 
 # --- Slash commands ------------------------------------------------------------
