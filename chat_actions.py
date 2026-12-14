@@ -53,6 +53,7 @@ class ShowRequest:
     name: str | None = None
     kind: str | None = None  # "Decal", "Image", "Audio" or None for all
     count: int = MAX_SHOWN
+    status: str = "active"  # "active" (not archived), "archived" or "all"
 
 
 def wants_upload(text: str) -> bool:
@@ -99,6 +100,8 @@ def parse_show(text: str, has_attachments: bool = False) -> ShowRequest | None:
             seen.add(found)
             request.asset_ids.append(found)
     request.asset_ids = request.asset_ids[:MAX_SHOWN]
+    if re.search(r"\b(archived|deleted|removed)\b", text, re.I):
+        request.status = "all" if re.search(r"\b(all|every|both|even)\b", text, re.I) else "archived"
     decal, image = bool(_DECAL.search(text)), bool(_IMAGE.search(text))
     if _AUDIO.search(text) and not decal and not image:
         request.kind = "Audio"

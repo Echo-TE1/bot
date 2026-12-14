@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import sys
+import typing
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -827,7 +828,7 @@ async def _db_facts() -> str:
         jobs.find({"state": "pending"}).limit(5).to_list(5),
         jobs.count_documents({"state": "pending"}),
         jobs.count_documents({"result": "failed"}),
-        assets.find(group).sort("_id", -1).limit(5).to_list(5),
+        assets.find({**group, "status": {"$ne": "Archived"}}).sort("_id", -1).limit(5).to_list(5),
         db.usage.find_one({"_id": month}),
     )
     used = (usage or {}).get("bytes", 0)
@@ -923,6 +924,15 @@ async def chat_upload(message: discord.Message, request: chat_actions.UploadRequ
     await confirm_chat_upload(message, chosen, names, kind, request.access, "\n".join(notes))
 
 
+def status_filter(status: str | None) -> dict:
+    """Mongo filter for 'active' (the default: not archived), 'archived' or 'all' assets."""
+    if status == "archived":
+        return {"status": "Archived"}
+    if status == "all":
+        return {}
+    return {"status": {"$ne": "Archived"}}
+
+
 async def chat_show(message: discord.Message, request: chat_actions.ShowRequest):
     query: dict = {"group_id": GROUP}
     if request.asset_ids:
@@ -931,6 +941,8 @@ async def chat_show(message: discord.Message, request: chat_actions.ShowRequest)
         query["type"] = request.kind
     if request.name:
         query["name"] = {"$regex": re.escape(request.name), "$options": "i"}
+    if not request.asset_ids:
+        query.update(status_filter(request.status))
     rows = await assets.find(query).sort("_id", -1).limit(request.count).to_list(length=request.count)
     if not rows:
         await chat_send(message, "Nothing found", "I couldn't find a matching asset. Try an asset ID, a name, or ask for the latest ones.",
@@ -1028,6 +1040,8 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
             query["type"] = args["kind"]
         if args.get("name"):
             query["name"] = {"$regex": re.escape(str(args["name"])[:80]), "$options": "i"}
+        if not ids:  # asking for specific IDs shows them whatever their status
+            query.update(status_filter(args.get("status")))
         try:
             count = max(1, min(int(args.get("count") or chat_actions.MAX_SHOWN), chat_actions.MAX_SHOWN))
         except (TypeError, ValueError):
@@ -1143,10 +1157,12 @@ async def banana(i: discord.Interaction, action: str = "harvest", count: app_com
 
 @tree.command(name="list", description="List tracked group assets")
 @everywhere
-async def list_assets(i: discord.Interaction, page: app_commands.Range[int, 1, 100000] = 1):
+@app_commands.describe(page="Page number", show="active (default, hides archived), archived, or all")
+async def list_assets(i: discord.Interaction, page: app_commands.Range[int, 1, 100000] = 1,
+                      show: typing.Literal["active", "archived", "all"] = "active"):
     if not await authorized(i):
         return
-    rows = await assets.find({"group_id": GROUP}).sort("_id", -1).skip((page - 1) * 5).limit(5).to_list(length=5)
+    rows = await assets.find({"group_id": GROUP, **status_filter(show)}).sort("_id", -1).skip((page - 1) * 5).limit(5).to_list(length=5)
     if rows:
         shown, files = cards(rows)
         embeds = [panel("Asset library", f"Page {page}")] + shown
