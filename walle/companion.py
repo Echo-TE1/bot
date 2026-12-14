@@ -26,6 +26,7 @@ from .config import OWNER_TZ, WallEConfig
 from . import lines, tools
 from .gemini import GeminiVoice, ToolTurn
 from .memory import Memory
+from .scheduled import Scheduled
 from .mood import MoodEngine
 from .state import StateStore
 from .instructions import Instructions
@@ -112,6 +113,8 @@ class WallE:
         self.config = config or WallEConfig.from_env()
         self.store = StateStore(db.walle_state, owner_id)
         self.memory = Memory(db.walle_memory, db.walle_reminders)
+        self.scheduled = Scheduled(db.walle_scheduled)
+        self._sched_task: asyncio.Task | None = None
         self.seasons_db = db.walle_seasons
         self._season_task: asyncio.Task | None = None
         self._reminder_task: asyncio.Task | None = None
@@ -266,6 +269,8 @@ class WallE:
         self.instructions.start()
         if self._reminder_task is None or self._reminder_task.done():
             self._reminder_task = asyncio.create_task(self._reminder_loop())
+        if self._sched_task is None or self._sched_task.done():
+            self._sched_task = asyncio.create_task(self._scheduled_loop())
         if self._season_task is None or self._season_task.done():
             self._season_task = asyncio.create_task(self._season_loop())
         if self._dm is None:
@@ -710,6 +715,8 @@ class WallE:
                         outcome = {"ok": False, "summary": "That isn't something I can do for you."}
                     elif name in tools.MEMORY_TOOLS:
                         outcome = await self._memory_tool(name, args)
+                    elif name in tools.SCHEDULE_TOOLS:
+                        outcome = await self._schedule_tool(message, name, args)
                     else:
                         outcome = await self.tool_handler(message, name, args, images)
                 except Exception:
@@ -750,6 +757,76 @@ class WallE:
             when = datetime.fromtimestamp(due, OWNER_TZ).strftime("%a %b %d %H:%M")
             return {"ok": True, "summary": f"Reminder set for {when} (their time): {str(args.get('text', ''))[:80]}."}
         return {"ok": False, "summary": "Unknown tool."}
+
+    async def _schedule_tool(self, message, name: str, args: dict) -> dict:
+        import serveractions
+        if name == "list_scheduled":
+            pending = self.scheduled.upcoming(OWNER_TZ)
+            return {"ok": True, "summary": ("Scheduled messages: " + " | ".join(pending)) if pending else "No scheduled messages."}
+        if name == "cancel_scheduled":
+            result = await self.scheduled.cancel(args.get("about", ""))
+            return {"ok": result.startswith("Cancelled"), "summary": result}
+        # schedule_message
+        due = None
+        try:
+            if args.get("minutes_from_now") not in (None, ""):
+                due = time.time() + max(0, int(args["minutes_from_now"])) * 60
+            elif args.get("at"):
+                due = datetime.strptime(str(args["at"]).strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=OWNER_TZ).timestamp()
+        except (ValueError, TypeError):
+            due = None
+        if due is None:
+            return {"ok": False, "summary": "I need either minutes from now or a time like 2026-12-14 18:00."}
+        try:
+            guild = serveractions.guild_for(self.bot, message, self.config.home_channel_id)
+            wanted = str(args.get("channel", "") or "").strip()
+            if not wanted and message.guild is not None:
+                channel = message.channel   # "post this at 6pm" in the channel they are talking in
+            elif not wanted:
+                raise serveractions.Refusal("Which channel should I post it in?")
+            else:
+                channel = serveractions._find_channel(guild, wanted)
+            if not hasattr(channel, "send"):
+                raise serveractions.Refusal(f"I can't post messages in {channel.name}, it isn't a text channel.")
+            serveractions._need(guild, "view_channel", "send_messages", channel=channel, doing="post there")
+        except serveractions.Refusal as exc:
+            return {"ok": False, "summary": str(exc)}
+        result = await self.scheduled.add(args.get("text", ""), channel, due)
+        if result != "Scheduled.":
+            return {"ok": False, "summary": result}
+        when = datetime.fromtimestamp(due, OWNER_TZ).strftime("%a %b %d %H:%M")
+        return {"ok": True, "summary": f"Scheduled for {when} (their time) in #{channel.name}. It will be posted as plain text with no pings."}
+
+    async def _scheduled_loop(self):
+        """Post scheduled messages when they're due; tell the owner if one can't be posted."""
+        await self.scheduled.load()
+        while True:
+            try:
+                await asyncio.sleep(15)
+                for item in await self.scheduled.take_due():
+                    await self._post_scheduled(item)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("Scheduled message loop error", exc_info=True)
+
+    async def _post_scheduled(self, item: dict):
+        late = time.time() - item["due"]
+        problem = None
+        try:
+            channel = self.bot.get_channel(item["channel_id"]) or await self.bot.fetch_channel(item["channel_id"])
+            await channel.send(item["text"][:2000], allowed_mentions=discord.AllowedMentions.none())
+        except discord.Forbidden:
+            problem = "I don't have permission to post there any more"
+        except discord.NotFound:
+            problem = "that channel no longer exists"
+        except discord.HTTPException as exc:
+            problem = f"Discord refused it ({exc.status})"
+        if problem:
+            log.warning("Could not post a scheduled message to #%s: %s", item["channel_name"], problem)
+            await self._send(f"⚠️ I couldn't post your scheduled message in #{item['channel_name']}: {problem}. It said: {item['text'][:150]}", remember=False)
+        elif late > 300:
+            await self._send(f"📣 Your scheduled message for #{item['channel_name']} went out {human_duration(late)} late, I was offline.", remember=False)
 
     async def _reminder_loop(self):
         """Deliver reminders when they're due: a DM."""

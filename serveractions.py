@@ -156,7 +156,13 @@ async def ask(message: discord.Message, allowed: frozenset, question: str, actio
     return {"ok": True, "summary": f"Nothing has happened yet: I posted a {label} button and the owner has to press it. Tell them to press it."}
 
 
-_ask = ask
+async def _ask(message, allowed, question, action, **_ignored) -> dict:
+    """Discord server actions run at once: the owner already asked for them in plain words.
+
+    (Roblox uploads and archives still use ask() above and keep their button.)
+    """
+    text = await action()
+    return {"ok": True, "summary": re.sub(r"^[^\w*]+", "", str(text or "Done.")).strip() or "Done."}
 
 
 def _display(member) -> str:
@@ -297,13 +303,247 @@ async def _read_channel(guild: discord.Guild, bot: discord.Client, args: dict) -
     return f"Latest messages in #{channel.name}, newest first:\n" + "\n".join(lines)
 
 
+
+async def _channel_for(bot: discord.Client, message, guild, wanted) -> discord.abc.Messageable:
+    """The channel an action is about: the one they named, else the one the conversation is in (a server channel or a DM)."""
+    if wanted and guild is None:
+        raise Refusal("I can only pick channels by name inside a server.")
+    if wanted:
+        return _find_channel(guild, wanted)
+    cid = getattr(message.channel, "id", 0)
+    channel = bot.get_channel(cid)
+    if channel is None and cid:
+        try:
+            channel = await bot.fetch_channel(cid)
+        except discord.HTTPException:
+            channel = None
+    if channel is None and hasattr(message.channel, "history"):
+        channel = message.channel   # a DM the bot hasn't cached
+    if channel is None:
+        raise Refusal("I can't tell which channel you mean. Tell me its name.")
+    return channel
+
+
+def _find_role(guild: discord.Guild, text) -> discord.Role:
+    wanted = str(text or "").strip().lstrip("@")
+    found = _ID.search(wanted)
+    role = guild.get_role(int(found.group())) if found else None
+    if role is None:
+        needle = wanted.lower()
+        matches = [r for r in guild.roles if r.name.lower() == needle] or [r for r in guild.roles if needle and needle in r.name.lower()]
+        if len(matches) > 1:
+            raise Refusal("Several roles match: " + ", ".join(r.name for r in matches[:5]) + ". Which one?")
+        role = matches[0] if matches else None
+    if role is None:
+        raise Refusal(f"I couldn't find a role called \"{wanted}\".")
+    return role
+
+
+def _check_role(guild: discord.Guild, role: discord.Role):
+    if role.is_default():
+        raise Refusal("That's @everyone, I can't change it.")
+    if role.managed:
+        raise Refusal(f"**{role.name}** is managed by an integration or bot, so Discord won't let me hand it out or remove it.")
+    me = guild.me
+    if me is not None and role >= me.top_role:
+        raise Refusal(f"**{role.name}** is above or equal to my highest role, so I can't touch it. Move my role higher in Server Settings > Roles.")
+
+
+def _colour(text) -> discord.Colour:
+    t = str(text or "").strip().lstrip("#").lower()
+    names = {"red": 0xE74C3C, "green": 0x2ECC71, "blue": 0x3498DB, "yellow": 0xF1C40F, "orange": 0xE67E22, "purple": 0x9B59B6,
+             "pink": 0xFF69B4, "white": 0xFFFFFF, "black": 0x010101, "gold": 0xF5C518, "teal": 0x1ABC9C, "grey": 0x95A5A6, "gray": 0x95A5A6}
+    if t in names:
+        return discord.Colour(names[t])
+    if re.fullmatch(r"[0-9a-f]{6}", t):
+        return discord.Colour(int(t, 16))
+    raise Refusal("I need a colour name (like red) or a hex code (like ff8800).")
+
+
 async def run(name: str, args: dict, message: discord.Message, bot: discord.Client, allowed: frozenset,
               home_channel_id: int, keep_channels: frozenset) -> dict:
     """Execute one tool. Always returns {"ok", "summary"}; refusals come back as ok=False with the reason."""
     try:
-        guild = guild_for(bot, message, home_channel_id)
+        try:
+            guild = guild_for(bot, message, home_channel_id)
+        except Refusal:
+            if name not in ("delete_my_messages", "send_message"):
+                raise
+            guild = None  # these two also work in a DM
         reason = _reason(message)
         protected = allowed
+
+        if name == "delete_my_messages":
+            count = _count(args, "count", 1, 50) or 5
+            channel = await _channel_for(bot, message, guild, args.get("channel"))
+            mine = []
+            try:
+                async for m in channel.history(limit=300):
+                    if bot.user and m.author.id == bot.user.id:
+                        mine.append(m)
+                        if len(mine) >= count:
+                            break
+            except discord.Forbidden:
+                raise _forbidden("read that channel's history")
+            if not mine:
+                return {"ok": True, "summary": "I have no messages of mine in the recent history there."}
+            done = 0
+            for m in mine:
+                try:
+                    await m.delete()
+                    done += 1
+                except discord.NotFound:
+                    done += 1
+                except discord.Forbidden:
+                    break
+            return {"ok": True, "summary": f"Deleted {done} of my recent message(s) in {getattr(channel, 'name', 'this chat') if guild else 'this chat'}."}
+
+        if name == "purge_messages":
+            count = _count(args, "count", 1, 100) or 10
+            channel = await _channel_for(bot, message, guild, args.get("channel"))
+            if not hasattr(channel, "purge") or getattr(channel, "guild", None) is None:
+                raise Refusal("I can only clear messages in a server channel (in DMs I can only delete my own).")
+            _need(guild, "manage_messages", "read_message_history", channel=channel, doing="delete messages")
+            who = None
+            if args.get("from_user"):
+                who = await find_member(guild, str(args["from_user"]))
+            word = str(args.get("contains") or "").strip().lower()[:100]
+            after = discord.utils.utcnow() - timedelta(days=13)  # Discord only bulk-deletes messages under 14 days old
+
+            taken = {"n": 0}
+
+            def check(m: discord.Message) -> bool:
+                if m.pinned or (who is not None and m.author.id != who.id) or (word and word not in (m.content or "").lower()):
+                    return False
+                if taken["n"] >= count:  # never delete more than the number asked for
+                    return False
+                taken["n"] += 1
+                return True
+
+            async def do():
+                try:
+                    deleted = await channel.purge(limit=count if (who is None and not word) else 300, check=check, after=after, bulk=True, reason=reason)
+                except discord.Forbidden:
+                    raise _forbidden("delete those messages")
+                return f"✅ Deleted {len(deleted)} message(s) in {channel.mention}."
+
+            what = f"the last {count} message(s)" + (f" from **{_display(who)}**" if who else "") + (f" containing \"{word}\"" if word else "")
+            return await _ask(message, allowed, f"Delete {what} in {channel.mention}? Pinned messages stay, and it can't be undone.", do)
+
+        if name == "send_message":
+            text = str(args.get("text") or "").strip()
+            if not text:
+                raise Refusal("What should I say?")
+            channel = await _channel_for(bot, message, guild, args.get("channel"))
+            if hasattr(channel, "guild") and channel.guild is not None:
+                _need(guild, "send_messages", "view_channel", channel=channel, doing="send a message there")
+            try:
+                sent = await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
+            except discord.Forbidden:
+                raise _forbidden("post there")
+            return {"ok": True, "summary": f"Posted the message in {getattr(channel, 'mention', 'this chat')}."}
+
+        if name in ("add_role", "remove_role"):
+            _need(guild, "manage_roles", doing="change roles")
+            member = await find_member(guild, str(args.get("user", "")))
+            role = _find_role(guild, args.get("role"))
+            _check_role(guild, role)
+            adding = name == "add_role"
+            if adding == (role in member.roles):
+                return {"ok": True, "summary": f"{_display(member)} " + ("already has" if adding else "does not have") + f" the {role.name} role."}
+            try:
+                await (member.add_roles if adding else member.remove_roles)(role, reason=reason)
+            except discord.Forbidden:
+                raise _forbidden("change that member's roles")
+            return {"ok": True, "summary": f"{'Gave' if adding else 'Removed'} the {role.name} role {'to' if adding else 'from'} {_display(member)}."}
+
+        if name == "create_role":
+            _need(guild, "manage_roles", doing="create roles")
+            rname = re.sub(r"\s+", " ", str(args.get("name") or "")).strip()[:100]
+            if not rname:
+                raise Refusal("What should the role be called?")
+            kwargs = {"name": rname, "hoist": bool(args.get("hoist")), "mentionable": bool(args.get("mentionable")), "reason": reason}
+            if args.get("color"):
+                kwargs["colour"] = _colour(args["color"])
+            try:
+                role = await guild.create_role(**kwargs)  # never any permissions: I won't hand out powers
+            except discord.Forbidden:
+                raise _forbidden("create roles")
+            return {"ok": True, "summary": f"Created the role **{role.name}** (no special permissions) in {guild.name}."}
+
+        if name == "delete_role":
+            _need(guild, "manage_roles", doing="delete roles")
+            role = _find_role(guild, args.get("role"))
+            _check_role(guild, role)
+
+            async def do():
+                try:
+                    await role.delete(reason=reason)
+                except discord.Forbidden:
+                    raise _forbidden("delete that role")
+                return f"✅ Deleted the role **{role.name}**."
+
+            return await _ask(message, allowed, f"Delete the role **{role.name}** from **{guild.name}**? Everyone loses it, and it can't be undone.", do)
+
+        if name == "set_nickname":
+            _need(guild, "manage_nicknames", doing="change nicknames")
+            member = await find_member(guild, str(args.get("user", "")))
+            if member.id == guild.owner_id:
+                raise Refusal("Discord doesn't let me change the server owner's nickname.")
+            nick = re.sub(r"\s+", " ", str(args.get("nickname") or "")).strip()[:32] or None
+            try:
+                await member.edit(nick=nick, reason=reason)
+            except discord.Forbidden:
+                raise _forbidden("change that nickname")
+            return {"ok": True, "summary": (f"Set the nickname of {_display(member)} to {nick}." if nick else f"Reset the nickname of {_display(member)}.")}
+
+        if name == "lock_channel":
+            channel = await _channel_for(bot, message, guild, args.get("channel"))
+            if not isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
+                raise Refusal("I can lock text, announcement and forum channels.")
+            _need(guild, "manage_roles", "manage_channels", channel=channel, doing="lock channels")
+            locking = str(args.get("action") or "lock").lower() != "unlock"
+            overwrite = channel.overwrites_for(guild.default_role)
+            if isinstance(channel, discord.ForumChannel):
+                overwrite.create_public_threads = False if locking else None
+                overwrite.send_messages_in_threads = False if locking else None
+            else:
+                overwrite.send_messages = False if locking else None
+            try:
+                await channel.set_permissions(guild.default_role, overwrite=overwrite, reason=reason)
+            except discord.Forbidden:
+                raise _forbidden("lock that channel")
+            return {"ok": True, "summary": f"{'Locked' if locking else 'Unlocked'} {channel.mention}: everyone {'can no longer talk' if locking else 'can talk again'} there (roles with their own permission still can)."}
+
+        if name == "create_invite":
+            channel = await _channel_for(bot, message, guild, args.get("channel")) if args.get("channel") else \
+                next((c for c in guild.text_channels if c.permissions_for(guild.me).create_instant_invite), None)
+            if channel is None or not hasattr(channel, "create_invite"):
+                raise Refusal("I need a channel to make the invite for, and the Create Invite permission there.")
+            _need(guild, "create_instant_invite", channel=channel, doing="create invites")
+            hours = _count(args, "hours", 1, 168) or 24
+            uses = _count(args, "max_uses", 0, 100) or 0
+            try:
+                invite = await channel.create_invite(max_age=hours * 3600, max_uses=uses, unique=True, reason=reason)
+            except discord.Forbidden:
+                raise _forbidden("create an invite")
+            return {"ok": True, "summary": f"Invite for {channel.mention}: {invite.url} (valid {hours}h, {'unlimited uses' if not uses else f'{uses} use(s)'})."}
+
+        if name == "move_member":
+            _need(guild, "move_members", doing="move members in voice")
+            member = await find_member(guild, str(args.get("user", "")))
+            if member.voice is None or member.voice.channel is None:
+                raise Refusal(f"{_display(member)} isn't in a voice channel right now.")
+            target = None
+            if args.get("channel"):
+                target = _find_channel(guild, args["channel"])
+                if not isinstance(target, (discord.VoiceChannel, discord.StageChannel)):
+                    raise Refusal("That isn't a voice or stage channel.")
+            try:
+                await member.move_to(target, reason=reason)
+            except discord.Forbidden:
+                raise _forbidden("move them")
+            return {"ok": True, "summary": f"{'Moved ' + _display(member) + ' to ' + target.name if target else 'Disconnected ' + _display(member) + ' from voice'}."}
 
         if name == "server_overview":
             return {"ok": True, "summary": _overview(guild, bot)}

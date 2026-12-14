@@ -14,8 +14,9 @@ DELETE = "delete_asset"
 RESTORE = "restore_asset"
 
 
+SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
-SERVER_TOOLS = ("server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
+SERVER_TOOLS = ("delete_my_messages", "purge_messages", "send_message", "add_role", "remove_role", "create_role", "delete_role", "set_nickname", "lock_channel", "create_invite", "move_member", "server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
 
 
 def declarations(assets: bool = True, server: bool = True, memory: bool = True, bananas: bool = True) -> list[types.Tool]:
@@ -42,6 +43,78 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
     if server:
         found += [
             types.FunctionDeclaration(
+                name="schedule_message",
+                description=("Post a message in a channel at a later time, for example 'post this in #announcements at 6pm'. Give EITHER minutes_from_now OR at "
+                             "(their local time as YYYY-MM-DD HH:MM, 24-hour; work it out from the owner's local time given in the message, and use "
+                             "tomorrow's date if the time already passed today). The text is posted exactly as given, as plain text with no pings. "
+                             "Works in the server where they are talking, or the home server."),
+                parameters=types.Schema(type=obj, properties={
+                    "text": types.Schema(type=string, description="The exact message to post"),
+                    "channel": types.Schema(type=string, description="Channel name, #mention or ID. Leave empty for the channel they are talking in."),
+                    "minutes_from_now": types.Schema(type=integer, description="Minutes from now"),
+                    "at": types.Schema(type=string, description="Their local time, YYYY-MM-DD HH:MM"),
+                }, required=["text"])),
+            types.FunctionDeclaration(
+                name="list_scheduled", description="List the messages that are scheduled to be posted later."),
+            types.FunctionDeclaration(
+                name="cancel_scheduled",
+                description="Cancel scheduled messages that mention some words, are for a channel name, match an id, or 'all'.",
+                parameters=types.Schema(type=obj, properties={"about": types.Schema(type=string)}, required=["about"])),
+            types.FunctionDeclaration(
+                name="delete_my_messages",
+                description=("Delete YOUR OWN most recent messages (in this chat or a named channel). Use it when they say things like 'delete your last 5 messages' "
+                             "or 'clean up your messages'. Works in DMs too and needs no confirmation."),
+                parameters=types.Schema(type=obj, properties={
+                    "count": types.Schema(type=integer, description="How many of your recent messages, 1 to 50 (default 5)"),
+                    "channel": types.Schema(type=string, description="Channel name; leave out for this chat")})),
+            types.FunctionDeclaration(
+                name="purge_messages",
+                description=("Delete other people's recent messages in a server channel (a clean-up), up to 100, optionally only from one member or only ones containing a word. "
+                             "Pinned messages stay."),
+                parameters=types.Schema(type=obj, properties={
+                    "count": types.Schema(type=integer, description="How many messages, 1 to 100 (default 10)"),
+                    "channel": types.Schema(type=string, description="Channel name; leave out for this channel"),
+                    "from_user": types.Schema(type=string, description="Only this member's messages: name, mention or ID"),
+                    "contains": types.Schema(type=string, description="Only messages containing this text")})),
+            types.FunctionDeclaration(
+                name="send_message",
+                description="Post a message as yourself in a channel (or this chat). Use it when they ask you to announce, say or post something somewhere. Mentions are disabled.",
+                parameters=types.Schema(type=obj, properties={
+                    "text": types.Schema(type=string, description="Exactly what to post"),
+                    "channel": types.Schema(type=string, description="Channel name; leave out for this chat")}, required=["text"])),
+            types.FunctionDeclaration(
+                name="add_role", description="Give a member a role.",
+                parameters=types.Schema(type=obj, properties={"user": user, "role": types.Schema(type=string, description="Role name or ID")}, required=["user", "role"])),
+            types.FunctionDeclaration(
+                name="remove_role", description="Take a role away from a member.",
+                parameters=types.Schema(type=obj, properties={"user": user, "role": types.Schema(type=string, description="Role name or ID")}, required=["user", "role"])),
+            types.FunctionDeclaration(
+                name="create_role", description="Create a new role (with no special permissions).",
+                parameters=types.Schema(type=obj, properties={
+                    "name": types.Schema(type=string), "color": types.Schema(type=string, description="Colour name like red, or a hex code like ff8800"),
+                    "hoist": types.Schema(type=boolean, description="Show the role's members separately in the member list"),
+                    "mentionable": types.Schema(type=boolean)}, required=["name"])),
+            types.FunctionDeclaration(
+                name="delete_role", description="Delete a role from the server.",
+                parameters=types.Schema(type=obj, properties={"role": types.Schema(type=string, description="Role name or ID")}, required=["role"])),
+            types.FunctionDeclaration(
+                name="set_nickname", description="Change a member's server nickname, or reset it by leaving the nickname empty.",
+                parameters=types.Schema(type=obj, properties={"user": user, "nickname": types.Schema(type=string, description="New nickname, up to 32 characters; empty to reset")}, required=["user"])),
+            types.FunctionDeclaration(
+                name="lock_channel", description="Lock a text or forum channel so @everyone can't talk in it, or unlock it again.",
+                parameters=types.Schema(type=obj, properties={
+                    "channel": types.Schema(type=string, description="Channel name; leave out for this channel"),
+                    "action": types.Schema(type=string, enum=["lock", "unlock"], description="lock (default) or unlock")})),
+            types.FunctionDeclaration(
+                name="create_invite", description="Make an invite link to the server.",
+                parameters=types.Schema(type=obj, properties={
+                    "channel": types.Schema(type=string, description="Channel to invite into (default: the first one I can use)"),
+                    "hours": types.Schema(type=integer, description="How long it stays valid, 1 to 168 hours (default 24)"),
+                    "max_uses": types.Schema(type=integer, description="Maximum uses, 0 for unlimited")})),
+            types.FunctionDeclaration(
+                name="move_member", description="Move a member who is in a voice channel to another voice channel, or disconnect them from voice by leaving the channel empty.",
+                parameters=types.Schema(type=obj, properties={"user": user, "channel": types.Schema(type=string, description="Voice channel to move them to; empty to disconnect")}, required=["user"])),
+            types.FunctionDeclaration(
                 name="server_overview",
                 description=("Look at the server: its name, owner, member count, boosts, every category and channel (with type and topic), "
                              "every role and the bot's own permissions. Use it whenever they ask about their server, what channels or roles it has, "
@@ -62,10 +135,10 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
                     "channel": types.Schema(type=string, description="Channel name, #mention or ID"),
                     "limit": types.Schema(type=integer, description="How many messages, 1 to 15 (default 10)")}, required=["channel"])),
             types.FunctionDeclaration(
-                name="kick_member", description="Kick a member out of the server (they can rejoin). The owner must press a Confirm button before it happens.",
+                name="kick_member", description="Kick a member out of the server (they can rejoin).",
                 parameters=types.Schema(type=obj, properties={"user": user, "reason": types.Schema(type=string)}, required=["user"])),
             types.FunctionDeclaration(
-                name="ban_member", description="Ban a member from the server (by name, mention or ID, even if they left). The owner must press a Confirm button before it happens.",
+                name="ban_member", description="Ban a member from the server (by name, mention or ID, even if they left).",
                 parameters=types.Schema(type=obj, properties={"user": user, "reason": types.Schema(type=string)}, required=["user"])),
             types.FunctionDeclaration(
                 name="unban_member", description="Unban someone, by name or user ID.",
@@ -115,7 +188,7 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
                     "archived": types.Schema(type=boolean, description="Threads only"),
                     "locked": types.Schema(type=boolean, description="Threads only")}, required=["channel"])),
             types.FunctionDeclaration(
-                name="delete_channel", description="Delete a channel. The owner must press a Confirm button before it happens.",
+                name="delete_channel", description="Delete a channel.",
                 parameters=types.Schema(type=obj, properties={"channel": types.Schema(type=string, description="Channel name, #mention or ID")}, required=["channel"])),
         ]
     return [types.Tool(function_declarations=found)] if found else []

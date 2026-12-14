@@ -162,7 +162,7 @@ July joins the voice (or stage) channel in `WALLE_VOICE_CHANNEL_ID` (default `15
 
 The owner can ask the AI to manage a server in plain language ("mute alice for an hour", "ban 123456789012345678", "make a voice channel called Lounge under Games", "unban bob"). It works in the server where the message is sent (mention or reply to the bot, or use the home channel), and from DMs for the home channel's server (or the only server the bot is in). Actions: kick, ban, unban, mute / unmute (a timeout, or a voice-only mute), create text / voice channels and categories, delete channels.
 
-- **Confirm buttons:** kicks, bans and channel deletions only happen after the owner (or the other allowed user) presses **Confirm**; everything else runs at once. Unconfirmed requests expire after 60 seconds.
+- **No confirm buttons for Discord actions:** kicks, bans, channel, role and message changes run as soon as the owner asks. Only Roblox uploads and archives still wait for a button press (60 seconds). The bot still refuses to touch the operators, the server owner, itself, or protected channels.
 - **Never touched:** the two allowed users, the bot itself and the server owner. Channel deletion also refuses the home channel, the voice channel and the server's rules / updates / system channels.
 - **Permissions:** the bot needs Kick Members, Ban Members, Moderate Members, Manage Channels and Mute Members, and its role must sit above the members it acts on. Without them the AI reports that it lacks permission.
 - Names are matched against the server's members; if several match, the AI asks for the exact name or ID. Each action is recorded in the server's audit log with the owner's name.
@@ -245,3 +245,7 @@ Ask July about your server and he can look: `server_overview` (name, owner, memb
 ### Alt account
 
 The second allowed account is your alt. While its **owner access** is on (the default) July treats it exactly like you in DMs, servers and `/ask`: the same memory, instructions, bananas, server tools and asset tools. `/alt on|off|status` turns that access on or off. Only the main account can run it, so the alt can't switch itself back on. When it's off the alt is limited to asset help in its own DMs and `/ask`, and sees none of your memory. The setting is saved in MongoDB (`runtime` collection, id `alt_access`), so it survives restarts. Reminders set from the alt arrive in the main account's DMs.
+
+### Scheduled messages
+
+Ask July in plain words: "post this in #announcements at 6pm", "send 'maintenance starts' in #general in 2 hours". He posts the text exactly as written, as plain text with no pings, at the time you chose (your time zone is Tokyo). They are stored in MongoDB (`walle_scheduled`), so a restart doesn't lose them, and each one is removed before it is sent so it can't go out twice. Up to 30 can wait at once, up to a year ahead. "What's scheduled?" lists them and "cancel the 6pm one" removes it. If a post fails (permissions, deleted channel) July DMs you, and if the bot was offline he tells you it went out late. Owner and alt only.
