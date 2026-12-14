@@ -245,7 +245,7 @@ def ai_note(today: date) -> str:
         animal = ZODIAC.get(today.year)
         if animal:
             text += f" It is the year of the {animal}."
-    return (text + " Mention it only now and then and only when it fits, in your own words, never forced.")
+    return (text + " Mention it only now and then and only when it fits, in your own words, never forced, and never as a description of what you are doing or where you are standing.")
 
 
 def banana_line(today: date, rng: random.Random | None = None) -> tuple[Event, str] | None:

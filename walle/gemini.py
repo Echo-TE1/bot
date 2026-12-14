@@ -202,10 +202,29 @@ def _tidy(text: str) -> str:
     return "```".join(parts)
 
 
+# A closing "stage direction" line such as "adjusting me little red tie proudly while holding me banana by the glowing tree, boss".
+_POSE_START = re.compile(
+    r"^(?:adjusting|holding|straightening|fixing|polishing|munching|nibbling|peeling|swinging|waving|scratching|hopping|standing|sitting|leaning|"
+    r"dancing|twirling|spinning|grinning|smiling|bouncing|wiggling|posing|clutching|cuddling|hugging|swaying|stretching|tidying|dusting)\b", re.I)
+_POSE_PROP = re.compile(r"\b(?:tie|banana|tail|suit|tree|lights|snow|scarf|hat|fur|whiskers|branch|vine)\b", re.I)
+
+
+def strip_pose_lines(text: str) -> str:
+    """Drop a trailing line that only narrates July's pose or surroundings; real answers never start that way."""
+    lines = text.rstrip().split("\n")
+    while len(lines) > 1 and lines[-1].strip() and _POSE_START.match(lines[-1].strip()) and _POSE_PROP.search(lines[-1]):
+        lines.pop()
+        while len(lines) > 1 and not lines[-1].strip():
+            lines.pop()
+    return "\n".join(lines).rstrip()
+
+
 def clean(text, max_chars: int = 400) -> str | None:
     if not text:
         return None
-    text = _tidy(text.strip()).strip('"').strip()
+    text = strip_pose_lines(_tidy(text.strip()).strip('"').strip()).strip()
+    if not text:
+        return None
     for prefix in ("July:", "july:", "JULY:", "R2-B0:", "R2B0:", "r2-b0:", "UNIT-7:", "Unit-7:", "UNIT7:", "WALL-E:", "Wall-E:", "WALLE:"):
         if text.startswith(prefix):
             text = text[len(prefix):].strip().strip('"').strip()
