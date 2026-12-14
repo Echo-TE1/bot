@@ -1,8 +1,7 @@
 """Server administration the AI can do for the owner: kick, ban, unban, mute, create and delete channels.
 
 Nothing here is reachable except through the owner's own messages (main.walle_tool checks ALLOWED first). Harmless or
-easily reversed actions run at once; kicking, banning and deleting a channel wait for a Confirm button press, so a
-misheard name can't do damage. Members on the protected list (the owners, the bot, the server owner) are never touched.
+every action runs at once, the moment the owner asks for it. Members on the protected list (the owners, the bot, the server owner) are never touched.
 """
 
 import logging
