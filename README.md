@@ -249,3 +249,11 @@ The second allowed account is your alt. While its **owner access** is on (the de
 ### Scheduled messages
 
 Ask July in plain words: "post this in #announcements at 6pm", "send 'maintenance starts' in #general in 2 hours". He posts the text exactly as written, as plain text with no pings, at the time you chose (your time zone is Tokyo). They are stored in MongoDB (`walle_scheduled`), so a restart doesn't lose them, and each one is removed before it is sent so it can't go out twice. Up to 30 can wait at once, up to a year ahead. "What's scheduled?" lists them and "cancel the 6pm one" removes it. If a post fails (permissions, deleted channel) July DMs you, and if the bot was offline he tells you it went out late. Owner and alt only.
+
+### Every command also works in plain words
+
+Anything a slash command does, July can do from chat or `/ask`: `/time` (world_time), `/alt` (set_alt_access, main account only), `/edit` (edit_asset: rename or change a description), `/banana`, `/list` and `/view`, `/archive` and `/restore`, and `/status` and `/mood` (he reads his own live data). Uploads still use the Upload button.
+
+### Secret code
+
+If the owner or alt asks July to **break protocol**, he generates a random one-time code (`JULY-XXXX-XXXX-XXXX`) and sends it to their DMs. The code never appears in chat or in his memory, so he can't repeat it. It is only a code: it unlocks nothing and his rules stay the same.

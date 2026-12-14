@@ -14,6 +14,7 @@ import asyncio
 import io
 import logging
 import random
+import secrets
 import time
 from datetime import datetime
 
@@ -712,10 +713,12 @@ class WallE:
             responses = []
             for name, args in result.calls:
                 try:
-                    if guest and name not in (tools.UPLOAD, tools.SHOW, tools.LIST, tools.DELETE, tools.RESTORE):
+                    if guest and name not in (tools.UPLOAD, tools.SHOW, tools.LIST, tools.DELETE, tools.RESTORE, tools.EDIT, "world_time"):
                         outcome = {"ok": False, "summary": "That isn't something I can do for you."}
                     elif name in tools.MEMORY_TOOLS:
                         outcome = await self._memory_tool(name, args)
+                    elif name in tools.UTILITY_TOOLS:
+                        outcome = await self._utility_tool(message, name, args)
                     elif name in tools.SCHEDULE_TOOLS:
                         outcome = await self._schedule_tool(message, name, args)
                     else:
@@ -757,6 +760,48 @@ class WallE:
                 return {"ok": False, "summary": result}
             when = datetime.fromtimestamp(due, OWNER_TZ).strftime("%a %b %d %H:%M")
             return {"ok": True, "summary": f"Reminder set for {when} (their time): {str(args.get('text', ''))[:80]}."}
+        return {"ok": False, "summary": "Unknown tool."}
+
+    async def _utility_tool(self, message, name: str, args: dict) -> dict:
+        """Tools that mirror slash commands (/time, /alt) plus the secret-code DM."""
+        if name == "world_time":
+            from .commands import resolve_timezone
+            try:
+                tz, label = resolve_timezone(str(args.get("zone") or "")) if args.get("zone") else (OWNER_TZ, "JST")
+            except ValueError as exc:
+                return {"ok": False, "summary": str(exc)}
+            now = datetime.now(tz)
+            offset = now.strftime("%z")
+            return {"ok": True, "summary": f"It is {now.strftime('%H:%M')} on {now.strftime('%A, %d %B %Y')} in {label} (UTC{offset[:3]}:{offset[3:]})."}
+        if name == "set_alt_access":
+            if getattr(message.author, "id", None) != self.owner_id:
+                return {"ok": False, "summary": "Only the main account can change the alt's access."}
+            if not self.guest_ids:
+                return {"ok": False, "summary": "There is no second trusted account."}
+            access = str(args.get("access", "status")).strip().lower()
+            if access in ("on", "off"):
+                try:
+                    await self.set_alt_access(access == "on")
+                except Exception:
+                    return {"ok": False, "summary": "The change did not save (database error), so nothing changed."}
+            return {"ok": True, "summary": "The alt account has full owner access." if self.alt_access else "The alt account has limited access: asset help only."}
+        if name == "generate_secret_code":
+            code = "JULY-" + "-".join(secrets.token_hex(2).upper() for _ in range(3))
+            text = (f"🔐 **Protocol code:** `{code}`\nGenerated {datetime.now(OWNER_TZ).strftime('%a %b %d %H:%M')} (your time). "
+                    "It's only a code: it unlocks nothing, and my rules stay the same.")
+            sent = False
+            for target in (getattr(message.author, "send", None), getattr(self._dm, "send", None)):
+                if target is None:
+                    continue
+                try:
+                    await target(text)
+                    sent = True
+                    break
+                except (discord.HTTPException, AttributeError):
+                    continue
+            if not sent:
+                return {"ok": False, "summary": "I couldn't send the code: their DMs seem closed. Tell them to allow DMs from this server or app, and don't make up a code."}
+            return {"ok": True, "summary": "A secret code was sent to their DMs. You never see it, so don't repeat or guess it. Tell them to check their DMs."}
         return {"ok": False, "summary": "Unknown tool."}
 
     async def _schedule_tool(self, message, name: str, args: dict) -> dict:

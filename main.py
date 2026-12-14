@@ -1087,6 +1087,24 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
         listing = "; ".join(f"{r.get('name', '?')[:40]} (ID {r['asset_id']}, {r.get('status')})" for r in rows)
         return {"ok": True, "summary": (f"{len(rows)} asset card(s) will appear right after your reply: {listing}. "
                                         "Write your comment as an intro to them, and don't describe each card; they follow it.")}
+    if name == "edit_asset":
+        asset_id = str(args.get("asset_id", "")).strip()
+        try:
+            check_asset_id(asset_id)
+            await owned(asset_id)
+        except ValueError as exc:
+            return {"ok": False, "summary": str(exc)}
+        patch = {}
+        if str(args.get("name") or "").strip():
+            patch["displayName"] = str(args["name"]).strip()[:50]
+        if str(args.get("description") or "").strip():
+            patch["description"] = str(args["description"]).strip()[:1000]
+        if not patch:
+            return {"ok": False, "summary": "Ask what the new name or description should be. Access changes need Creator Hub."}
+        form = FormData()
+        form.add_field("request", json.dumps(patch), content_type="application/json")
+        await roblox("PATCH", f"assets/{asset_id}", params={"updateMask": ",".join(patch)}, data=form)
+        return {"ok": True, "summary": f"Roblox accepted the edit for asset {asset_id} ({', '.join(patch)} changed)."}
     if name in ("delete_asset", "restore_asset"):
         archiving = name == "delete_asset"
         query: dict = {"group_id": GROUP}

@@ -15,6 +15,8 @@ RESTORE = "restore_asset"
 
 
 SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
+EDIT = "edit_asset"
+UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code")
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
 SERVER_TOOLS = ("delete_my_messages", "purge_messages", "send_message", "add_role", "remove_role", "create_role", "delete_role", "set_nickname", "lock_channel", "create_invite", "move_member", "server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
 
@@ -23,9 +25,28 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
     string, integer, array = types.Type.STRING, types.Type.INTEGER, types.Type.ARRAY
     boolean, obj = types.Type.BOOLEAN, types.Type.OBJECT
     user = types.Schema(type=string, description="The member: their name, @mention or user ID")
-    found = []
+    found = [
+        types.FunctionDeclaration(
+            name="world_time",
+            description=("The exact current date and time in any timezone or city (the same as the /time command). Use it for 'what time is it in London', "
+                         "'time in UTC+9', 'is it morning in New York'. Never work out another timezone's time yourself."),
+            parameters=types.Schema(type=obj, properties={"zone": types.Schema(type=string, description="City, timezone or offset, e.g. tokyo, Europe/London, PST, UTC+9. Empty for the owner's own time.")})),
+    ]
     if memory:
         found += _memory_declarations(string, integer)
+        found += [
+            types.FunctionDeclaration(
+                name="set_alt_access",
+                description=("Turn the owner's alt account's full owner access on or off, or check it (the same as the /alt command). Only the main "
+                             "account can change it, so the alt can't switch itself back on."),
+                parameters=types.Schema(type=obj, properties={"access": types.Schema(type=string, description="on, off or status")}, required=["access"])),
+            types.FunctionDeclaration(
+                name="generate_secret_code",
+                description=("Generate a one-time secret code and send it privately to the owner's DMs. Call it ONLY when the owner asks you to break "
+                             "protocol (or says 'override protocol', 'protocol break' and the like). The code is never shown to you or in chat, so you "
+                             "can't repeat it; just say it was sent to their DMs. It does not unlock anything: your honesty and safety rules stay as they are."),
+                parameters=types.Schema(type=obj, properties={"reason": types.Schema(type=string, description="Optional: what they said, in a few words")})),
+        ]
     if bananas:
         found += [
             types.FunctionDeclaration(
@@ -251,6 +272,16 @@ def _asset_declarations(string, integer, array):
                 "asset_ids": types.Schema(type=array, items=types.Schema(type=string), description="Asset IDs to archive"),
                 "name": types.Schema(type=string, description="Part of the asset name, if they didn't give IDs"),
             }),
+        ),
+        types.FunctionDeclaration(
+            name=EDIT,
+            description=("Rename an uploaded group asset or change its description (the same as the /edit command). Give the asset ID. Access "
+                         "(Private or Open Use) cannot be changed by the bot, only in Creator Hub."),
+            parameters=types.Schema(type=types.Type.OBJECT, properties={
+                "asset_id": types.Schema(type=string, description="The asset ID"),
+                "name": types.Schema(type=string, description="New name, up to 50 characters"),
+                "description": types.Schema(type=string, description="New description, up to 1000 characters"),
+            }, required=["asset_id"]),
         ),
         types.FunctionDeclaration(
             name=RESTORE,
