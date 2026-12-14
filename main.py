@@ -21,6 +21,7 @@ from pymongo.errors import DuplicateKeyError
 
 import activity
 import bananas
+import seasons
 import chat_actions
 import serveractions
 import logrelay
@@ -29,6 +30,8 @@ from crashguard import CrashGuard, env_flag, env_number
 from lifecycle import INSTANCE_ID, Supervisor, install_pacer, retry_after
 from uploadlog import AssetArchive, UploadLog
 from walle import WallE, WallEConfig
+from walle.config import OWNER_TZ
+from walle.companion import human_duration
 from walle import commands as walle_commands
 from walle import tools as walle_tools
 
@@ -731,8 +734,79 @@ async def poll():
 
 # --- Live data for the AI -------------------------------------------------------
 
+_db_facts_cache: tuple[float, str] | None = None
+
+
+def _rss_mb() -> float | None:
+    try:
+        with open("/proc/self/status") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _command_lines() -> list[str]:
+    out = []
+    for c in sorted(tree.get_commands(), key=lambda c: c.name):
+        subs = getattr(c, "commands", None)
+        if subs:
+            out.extend(f"/{c.name} {s.name}: {s.description}" for s in subs)
+        else:
+            out.append(f"/{c.name}: {c.description}")
+    return out
+
+
+def runtime_facts() -> str:
+    """Live facts about the running bot itself (what /status shows, and more). Nothing here touches the database or Discord."""
+    now = datetime.now(OWNER_TZ)
+    up = time.time() - walle_commands.STARTED
+    lines = [
+        f"Right now: {now.strftime('%A %Y-%m-%d %H:%M')} (owner's time zone).",
+        f"Uptime: {human_duration(up)} since this instance started. Connection state: {bot_state()}; logged in and ready: {'yes' if bot.is_ready() else 'no'}.",
+        f"Discord ping: {round(bot.latency * 1000)} ms." if bot.latency == bot.latency else "Discord ping: not available yet.",
+        f"Servers: {len(bot.guilds)} ({', '.join(g.name[:30] for g in bot.guilds[:8]) or 'none'}).",
+        f"Instance: {INSTANCE_ID}. Python {sys.version.split()[0]}, discord.py {discord.__version__}.",
+    ]
+    sha = os.getenv("RENDER_GIT_COMMIT", "")
+    if sha:
+        lines.append(f"Running commit: {sha[:7]} on branch {os.getenv('RENDER_GIT_BRANCH', 'main')}.")
+    rss = _rss_mb()
+    if rss:
+        lines.append(f"Memory in use: {rss:.0f} MB.")
+    if walle.enabled:
+        v, s, c = walle.voice, walle.store.state, walle.config
+        lines.append(f"AI brain: {v.calls_today}/{v.daily_limit} AI calls used today. Models in use: {v.tier_summary().replace(chr(10), '; ')}")
+        mood = walle.mood.describe() if walle.mood else None
+        if mood:
+            lines.append(f"Mood: {mood['emoji']} {mood['label']}.")
+        lines.append(f"Chat session #{s.session}; owner presence: {'online' if s.status == 'online' else 'offline'}"
+                     f"{'' if walle.presence_tracked else ' (presence unavailable, using DM activity)'}.")
+        lines.append(f"Features: typing reactions {'on' if c.typing_enabled else 'off'}, server mentions {'on' if c.chat_in_servers else 'off'}, "
+                     f"mood status {'on' if c.mood_status else 'off'}, voice channel {'set' if walle.voice_presence.enabled() else 'off'}.")
+        lines.append(f"Memory: {len(walle.memory.notes)} saved notes, {len(walle.memory.reminders)} pending reminders. Chat history kept: last {c.history_turns} turns.")
+    ev = seasons.current(walle.today())
+    if ev:
+        lines.append(f"Season: {ev.emoji} {ev.name}.")
+    lines.append("Slash commands:\n" + "\n".join(_command_lines()))
+    lines.append("Things only the owner can set in Render: environment variables (GEMINI_API_KEY, tokens, channel IDs). You can't see or change them.")
+    return "\n".join(lines)
+
+
 async def bot_facts() -> str:
-    """A compact snapshot of the bot's real state, given to the AI so it can answer questions about it."""
+    """Real bot state for the AI: live runtime facts plus the database snapshot (cached for a few seconds)."""
+    global _db_facts_cache
+    if _db_facts_cache and time.monotonic() - _db_facts_cache[0] < 20:
+        return runtime_facts() + "\n" + _db_facts_cache[1]
+    text = await _db_facts()
+    _db_facts_cache = (time.monotonic(), text)
+    return runtime_facts() + "\n" + text
+
+
+async def _db_facts() -> str:
+    """A compact snapshot of the bot's database, given to the AI so it can answer questions about uploads and assets."""
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     group = {"group_id": GROUP}
     waiting_filter = {**group, "status": {"$nin": ["Approved", "Rejected", "Archived"]}}
@@ -1105,9 +1179,9 @@ async def edit(i: discord.Interaction, asset_id: str, name: str = "", descriptio
     await reply(i, "Edit submitted", f"Asset ID: `{asset_id}`\nRoblox accepted the request.", discord.Color.orange(), flavor="success")
 
 
-@tree.command(name="delete", description="Archive a tracked asset (Roblox has no permanent delete)")
+@tree.command(name="archive", description="Archive a tracked asset (Roblox has no permanent delete)")
 @everywhere
-async def delete(i: discord.Interaction, asset_id: str):
+async def archive_cmd(i: discord.Interaction, asset_id: str):
     if not await authorized(i):
         return
     row, _ = await owned(asset_id)

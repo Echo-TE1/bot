@@ -11,7 +11,7 @@ A private Discord companion bot (July) that also uploads images and decals to a 
 | `/list` | List tracked assets with their pictures, 5 per page |
 | `/view` | Show one tracked asset with its picture |
 | `/edit` | Change a tracked asset's name or description |
-| `/delete` | Explains how to archive an asset in Creator Hub |
+| `/archive` | Archives a tracked asset (Roblox has no permanent delete); `/restore` brings it back |
 
 ### Plain-language requests (home channel and DMs)
 

@@ -760,13 +760,8 @@ class WallE:
         """Live numbers from the bot's database (uploads, moderation queue, ...), if main.py provided them."""
         if not self.context_provider:
             return None
-        cached = getattr(self, "_facts_cache", None)
-        if cached and time.monotonic() - cached[0] < 20:  # a 20 second old snapshot is fine for chat
-            return cached[1]
         try:
-            facts = await asyncio.wait_for(self.context_provider(), timeout=3)
-            self._facts_cache = (time.monotonic(), facts)
-            return facts
+            return await asyncio.wait_for(self.context_provider(), timeout=3)
         except Exception as exc:
             log.warning("Could not gather live bot data (%s)", type(exc).__name__)
             return None
@@ -837,8 +832,9 @@ class WallE:
             parts.append("[Lines you said recently; don't reuse their wording: " + " | ".join(recent) + "]")
         if facts:
             parts.append(
-                "[Live bot data: real figures straight from the bot's database. Use them when the question is about "
-                "uploads, assets, moderation or the bot itself. Never invent numbers; if something isn't listed here, say you don't have it.\n"
+                "[Live bot data: real facts about the bot, straight from the running bot and its database (uptime, connection, servers, AI usage, "
+                "mood, features, memory, season, every slash command, uploads, assets, moderation). Use them whenever the question is about the bot "
+                "itself, its status, commands or its data. Never invent numbers; if something isn't listed here, say you don't have it.\n"
                 + facts + "]"
             )
         if message is not None:
