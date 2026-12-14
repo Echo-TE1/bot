@@ -117,12 +117,14 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             await i.response.send_message(embed=card("July is offline", "Its brain isn't connected (no Gemini key)."), ephemeral=True)
             return
         await i.response.defer(ephemeral=private, thinking=True)
-        msg = InteractionMessage(i, private, [attachment] if attachment else [])
+        # Outside DMs and the home channel the cards, previews and buttons are private to you, so nobody else in that server sees them.
+        in_safe_place = i.guild is None or walle.is_home(i.channel_id or 0)
+        msg = InteractionMessage(i, private or not in_safe_place, [attachment] if attachment else [])
         guest = i.user.id != walle.owner_id  # the other trusted user: assets only, never the owner's chat
         try:
             usable = walle._image_attachments(msg)
             pictures = await walle._read_images(usable)
-            assets = i.guild is None or walle.is_home(i.channel_id or 0)  # asset cards: DMs and the home channel only
+            assets = True  # /ask is locked to the allowed users, and cards outside DMs/home are private
             if guest:
                 line = await walle.guest_reply(msg, question, usable, pictures, assets)
             else:

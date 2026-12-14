@@ -86,6 +86,12 @@ def _strip_tool_json(text: str) -> tuple[str, bool]:
     import re
     found = False
     out = text
+    call = re.compile(r"\b(?:show_assets|list_assets|upload_asset|delete_asset|restore_asset|harvest_banana|banana_collection)\s*\([^)]*\)")
+    if call.search(out):  # a call written like code, e.g. declarations: [show_assets(asset="Rose")]
+        found = True
+        out = re.sub(r"(?im)^\s*(?:declarations?|tool|function|call)s?\s*:\s*\[?[^\n]*$", lambda m: "" if call.search(m.group(0)) else m.group(0), out)
+        out = call.sub("", out)
+        out = re.sub(r"(?m)^\s*[\[\]]\s*$", "", out)
     for m in list(re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```|(\{[^{}]*\})", text, re.S)):
         blob = m.group(1) or m.group(2)
         try:
