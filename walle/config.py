@@ -70,6 +70,7 @@ class WallEConfig:
     mood_status: bool           # show July's mood as the bot's custom status
     mood_refresh: float         # regenerate the status text at least this often (seconds)
     mood_min_change: float      # never change the status more often than this (seconds)
+    instructions_channel_id: int  # channel whose messages are standing instructions for July (0 = off)
     voice_channel_id: int       # voice channel July stays in and greets the owner in (0 = off)
 
     @classmethod
@@ -104,5 +105,6 @@ class WallEConfig:
             mood_status=_bool("WALLE_MOOD_STATUS", True),
             mood_refresh=_num("WALLE_MOOD_REFRESH_SECONDS", 7200),
             mood_min_change=_num("WALLE_MOOD_MIN_CHANGE_SECONDS", 600),
+            instructions_channel_id=_int("WALLE_INSTRUCTIONS_CHANNEL_ID", 1581906766365597726),
             voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 1581217241834463242),
         )

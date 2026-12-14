@@ -28,6 +28,7 @@ from .gemini import GeminiVoice, ToolTurn
 from .memory import Memory
 from .mood import MoodEngine
 from .state import StateStore
+from .instructions import Instructions
 from .voicechat import VoicePresence
 import seasons
 
@@ -122,6 +123,7 @@ class WallE:
             )
         self.mood = MoodEngine(self) if self.config.enabled else None
         self.voice_presence = VoicePresence(self)
+        self.instructions = Instructions(bot, config.instructions_channel_id, lambda: {self.owner_id, *self.guest_ids})
         self.presence_tracked = False  # True once Discord has given us the owner's presence
         self._lock = asyncio.Lock()
         self._dm: discord.DMChannel | None = None
@@ -153,11 +155,11 @@ class WallE:
             return base
         base.dm_messages = True
         base.dm_typing = True
-        if config.chat_in_servers or config.home_channel_id:
-            base.guild_messages = True  # mentions/replies, and the home channel
+        if config.chat_in_servers or config.home_channel_id or config.instructions_channel_id:
+            base.guild_messages = True  # mentions/replies, the home channel and the instructions channel
         if config.home_channel_id:
             base.guild_typing = True  # typing in the home channel
-        if config.message_content or config.home_channel_id:
+        if config.message_content or config.home_channel_id or config.instructions_channel_id:
             base.message_content = True  # privileged; the home channel is read without pings
         if config.voice_channel_id:
             base.voice_states = True  # needed to join a voice channel and see the owner join it
@@ -190,6 +192,9 @@ class WallE:
         async def on_message(message: discord.Message):
             if message.author.bot:
                 return
+            if self.instructions.mine(message.channel.id):
+                await self._safely(self.instructions.save(message))  # the instructions channel is for saving, not chatting
+                return
             if message.author.id != self.owner_id:
                 if message.guild is None and message.author.id in self.guest_ids:
                     await self._safely(self.on_guest_message(message))
@@ -197,6 +202,26 @@ class WallE:
             if (message.guild is None or self.is_home(message.channel.id) or self._is_addressed_in_server(message)
                     or self.voice_presence.is_voice_chat(message.channel.id)):
                 await self._safely(self.on_owner_message(message))
+
+        @bot.event
+        async def on_raw_message_edit(payload: discord.RawMessageUpdateEvent):
+            if self.instructions.mine(payload.channel_id) and payload.message is not None:
+                await self._safely(self.instructions.save(payload.message))
+
+        @bot.event
+        async def on_raw_message_delete(payload: discord.RawMessageDeleteEvent):
+            if self.instructions.mine(payload.channel_id):
+                self.instructions.forget([payload.message_id])
+
+        @bot.event
+        async def on_raw_bulk_message_delete(payload: discord.RawBulkMessageDeleteEvent):
+            if self.instructions.mine(payload.channel_id):
+                self.instructions.forget(payload.message_ids)
+
+        @bot.event
+        async def on_resumed():
+            if self.instructions.enabled:
+                await self._safely(self.instructions.scan())  # catch anything deleted or edited while disconnected
 
     async def start(self):
         if self.enabled and not self._loaded:
@@ -214,6 +239,7 @@ class WallE:
         if self.mood:
             self.mood.start()
         self.voice_presence.start()
+        self.instructions.start()
         if self._reminder_task is None or self._reminder_task.done():
             self._reminder_task = asyncio.create_task(self._reminder_loop())
         if self._season_task is None or self._season_task.done():
@@ -231,6 +257,7 @@ class WallE:
         if self._season_task:
             self._season_task.cancel()
         await self.voice_presence.stop()
+        await self.instructions.stop()
         if self._typing_task:
             self._typing_task.cancel()
         if self.mood:
@@ -823,6 +850,10 @@ class WallE:
             parts.append(f"[Owner's local time: {clock}]")
         if situation:
             parts.append(f"[Situation: {situation}]")
+        if not guest:
+            block = self.instructions.prompt_block()
+            if block:
+                parts.append(f"[{block}]")
         note = seasons.ai_note(self.today())
         if note:
             parts.append(f"[Season: {note}]")
