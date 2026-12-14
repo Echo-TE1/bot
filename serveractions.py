@@ -84,6 +84,19 @@ def check_target(member: discord.abc.Snowflake, guild: discord.Guild, bot: disco
         raise Refusal("That's the server owner; Discord doesn't allow it.")
 
 
+def _need(guild: discord.Guild, *perms: str, channel=None, doing: str = "do that"):
+    """Refuse early, naming the missing permission, instead of letting Discord answer with a bare 403."""
+    me = guild.me
+    if me is None:
+        return
+    have = channel.permissions_for(me) if channel is not None else me.guild_permissions
+    missing = [p.replace("_", " ").title() for p in perms if not getattr(have, p, False)]
+    if missing:
+        where = f"in #{channel.name}" if channel is not None else "in this server"
+        raise Refusal(f"I can't {doing}: I'm missing the {' and '.join(missing)} permission {where}. "
+                      "Give it to my role in Server Settings > Roles (and check the category's permissions if it's set there).")
+
+
 def _forbidden(action: str) -> Refusal:
     return Refusal(f"I couldn't {action}: I lack the permission or my role is below theirs. Check my role in Server Settings.")
 
@@ -384,6 +397,8 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
                 kind = "announcement"
             if kind not in CHANNEL_KINDS:
                 raise Refusal("I can make text, voice, announcement, forum, stage and category channels, and threads.")
+            if kind != "thread":
+                _need(guild, "manage_channels", doing=f"create a {kind} channel")
             category = _find_category(guild, args["category"]) if args.get("category") and kind not in ("category", "thread") else None
             topic = str(args.get("topic") or "")[:1024] or None
             slowmode = _count(args, "slowmode_seconds", 0, MAX_SLOWMODE)
@@ -392,6 +407,8 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             try:
                 if kind == "thread":
                     parent = _find_channel(guild, args.get("parent") or "")
+                    _need(guild, "create_private_threads" if args.get("private") else "create_public_threads", "send_messages_in_threads",
+                          channel=parent, doing="create a thread")
                     if isinstance(parent, discord.ForumChannel):
                         created = await parent.create_thread(name=raw, content=topic or "Thread started by July", reason=reason)
                         channel = created.thread
@@ -405,7 +422,7 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
                 elif kind == "voice":
                     channel = await guild.create_voice_channel(raw, category=category, user_limit=limit or 0, reason=reason)
                 elif kind == "stage":
-                    channel = await guild.create_stage_channel(raw, category=category, topic=topic, reason=reason)
+                    channel = await guild.create_stage_channel(raw, category=category, reason=reason)  # Discord sets a stage's topic when it goes live
                 elif kind == "forum":
                     channel = await guild.create_forum(raw, category=category, topic=topic, nsfw=nsfw, slowmode_delay=slowmode or 0, reason=reason)
                 elif kind == "category":
@@ -423,6 +440,7 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             return {"ok": True, "summary": f"Created the {_kind_of(channel)} {channel.mention if hasattr(channel, 'mention') else channel.name}{where} in {guild.name}."}
 
         if name == "move_channel":
+            _need(guild, "manage_channels", doing="move channels")
             channel = _find_channel(guild, args.get("channel"))
             if isinstance(channel, discord.Thread):
                 raise Refusal("Threads can't be moved; they belong to the channel they were made in.")
@@ -466,13 +484,17 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
 
         if name == "edit_channel":
             channel = _find_channel(guild, args.get("channel"))
+            _need(guild, "manage_threads" if isinstance(channel, discord.Thread) else "manage_channels", channel=channel if isinstance(channel, discord.Thread) else None,
+                  doing="edit that thread" if isinstance(channel, discord.Thread) else "edit channels")
             changes: dict = {}
             notes: list[str] = []
             thread = isinstance(channel, discord.Thread)
             if args.get("new_name"):
                 changes["name"] = re.sub(r"\s+", " ", str(args["new_name"])).strip()[:100]
             if "topic" in args and not thread:
-                if not isinstance(channel, (discord.TextChannel, discord.ForumChannel, discord.StageChannel)):
+                if isinstance(channel, discord.StageChannel):
+                    raise Refusal("A stage channel's topic is set when a stage is started, so I can't change it here.")
+                if not isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
                     raise Refusal(f"A {_kind_of(channel)} has no topic.")
                 changes["topic"] = str(args.get("topic") or "")[:1024] or None
             slowmode = _count(args, "slowmode_seconds", 0, MAX_SLOWMODE)
@@ -515,6 +537,8 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
 
         if name == "delete_channel":
             channel = _find_channel(guild, args.get("channel"))
+            _need(guild, "manage_threads" if isinstance(channel, discord.Thread) else "manage_channels", channel=channel if isinstance(channel, discord.Thread) else None,
+                  doing="delete that thread" if isinstance(channel, discord.Thread) else "delete channels")
             protected_channels = keep_channels | {c.id for c in (guild.rules_channel, guild.public_updates_channel, guild.system_channel) if c}
             if channel.id in protected_channels:
                 raise Refusal("I won't delete that one: it's my own chat/voice channel or a channel the server needs.")
@@ -532,5 +556,9 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
     except Refusal as exc:
         return {"ok": False, "summary": str(exc)}
     except discord.HTTPException as exc:
-        log.warning("Server action %s failed (HTTP %s)", name, exc.status)
-        return {"ok": False, "summary": f"Discord refused (HTTP {exc.status})."}
+        detail = str(getattr(exc, "text", "") or "")[:140]
+        log.warning("Server action %s failed (HTTP %s, code %s): %s", name, exc.status, getattr(exc, "code", "?"), detail)
+        return {"ok": False, "summary": f"Discord refused (HTTP {exc.status}" + (f": {detail}" if detail else "") + ")."}
+    except Exception as exc:
+        log.warning("Server action %s crashed", name, exc_info=True)
+        return {"ok": False, "summary": f"Something broke while doing that ({type(exc).__name__}: {str(exc)[:120]})."}
