@@ -7,6 +7,7 @@ from google.genai import types
 
 UPLOAD = "upload_asset"
 SHOW = "show_assets"
+LIST = "list_assets"
 HARVEST = "harvest_banana"
 BANANA_LIST = "banana_collection"
 DELETE = "delete_asset"
@@ -130,6 +131,20 @@ def _asset_declarations(string, integer, array):
                 "status": types.Schema(type=string, enum=["active", "archived", "rejected", "all"],
                                        description="active = hides archived and rejected assets (the default, also for 'my assets' or 'active assets'); "
                                                    "archived = only archived/deleted ones; rejected = only ones Roblox rejected; all = everything. Only use the others if they say so."),
+            }),
+        ),
+        types.FunctionDeclaration(
+            name=LIST,
+            description=(
+                "List the NAMES of the owner's assets as plain text, with no picture cards. Use it when they ask to name, list or "
+                "count their assets, 'what assets do I have', or want the names or IDs. Use show_assets only when they want to see the pictures."
+            ),
+            parameters=types.Schema(type=types.Type.OBJECT, properties={
+                "name": types.Schema(type=string, description="Only assets whose name contains this"),
+                "kind": types.Schema(type=string, enum=["Decal", "Image", "Audio"], description="Only this kind, if they said"),
+                "status": types.Schema(type=string, enum=["active", "archived", "rejected", "all"],
+                                       description="active (default) hides archived and rejected ones; the others only if they say so"),
+                "limit": types.Schema(type=integer, description="How many names, up to 60 (default 60)"),
             }),
         ),
         types.FunctionDeclaration(

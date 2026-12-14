@@ -89,9 +89,18 @@ def wants_show(text: str, has_attachments: bool = False) -> bool:
     return not has_attachments and bool(_SHOW_VERB.search(text) and _ASSET_NOUN.search(text))
 
 
+_NAMES_ONLY = re.compile(r"\b(?:names?|list|count|how\s+many|what\s+(?:assets|decals|images|audios?)\s+do)\b", re.IGNORECASE)
+_WANTS_PICTURES = re.compile(r"\b(?:show|display|see|view|pull\s+up|bring\s+up|picture|pictures|pics?|cards?|preview|look)\b", re.IGNORECASE)
+
+
+def wants_names(text: str) -> bool:
+    """'name all my assets', 'list my decals': they want the names as text, not picture cards."""
+    return bool(_NAMES_ONLY.search(text) and not _WANTS_PICTURES.search(text) and not _ID.search(text))
+
+
 def parse_show(text: str, has_attachments: bool = False) -> ShowRequest | None:
     text = text or ""
-    if not wants_show(text, has_attachments):
+    if not wants_show(text, has_attachments) or wants_names(text):
         return None
     request = ShowRequest()
     seen = set()

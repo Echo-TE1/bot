@@ -649,7 +649,7 @@ class WallE:
             responses = []
             for name, args in result.calls:
                 try:
-                    if guest and name not in (tools.UPLOAD, tools.SHOW, tools.DELETE, tools.RESTORE):
+                    if guest and name not in (tools.UPLOAD, tools.SHOW, tools.LIST, tools.DELETE, tools.RESTORE):
                         outcome = {"ok": False, "summary": "That isn't something I can do for you."}
                     elif name in tools.MEMORY_TOOLS:
                         outcome = await self._memory_tool(name, args)

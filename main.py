@@ -1033,6 +1033,24 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
         result["summary"] = (f"Nothing is uploaded yet: I posted a preview of the {kind} ({', '.join(names)}, {access}) with an Upload button. "
                              "Tell them to press Upload to send it to Roblox.")
         return result
+    if name == "list_assets":
+        query: dict = {"group_id": GROUP, **status_filter(args.get("status"))}
+        if args.get("kind") in ("Decal", "Image", "Audio"):
+            query["type"] = args["kind"]
+        if args.get("name"):
+            query["name"] = {"$regex": re.escape(str(args["name"])[:80]), "$options": "i"}
+        try:
+            limit = max(1, min(int(args.get("limit") or 60), 60))
+        except (TypeError, ValueError):
+            limit = 60
+        total = await assets.count_documents(query)
+        rows = await assets.find(query).sort("_id", -1).limit(limit).to_list(length=limit)
+        if not rows:
+            return {"ok": False, "summary": "No matching assets found."}
+        listing = "\n".join(f"- {r.get('name', '?')[:40]} (ID {r['asset_id']}, {r.get('type')})" for r in rows)
+        more = f" Showing the newest {len(rows)} of {total}." if total > len(rows) else ""
+        return {"ok": True, "summary": f"{total} matching asset(s).{more} Names, newest first:\n{listing}\n"
+                                       "Reply with the names as a tidy '-' list (add the ID only if they asked). Don't show picture cards."}
     if name == "show_assets":
         query: dict = {"group_id": GROUP}
         ids = [str(i) for i in (args.get("asset_ids") or []) if str(i).isdigit()][:chat_actions.MAX_SHOWN]
