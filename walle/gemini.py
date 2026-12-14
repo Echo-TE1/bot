@@ -1,6 +1,7 @@
 """Thin wrapper around the official Gemini SDK with local rate limiting."""
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -13,6 +14,10 @@ from google.genai import errors, types
 log = logging.getLogger("walle.gemini")
 
 
+
+
+class VisionError(Exception):
+    """A structured picture-reading request could not be answered; the message says why, in words the owner can read."""
 
 
 @dataclass
@@ -168,6 +173,53 @@ class GeminiVoice:
                 return line
             log.warning("All Gemini tiers failed")
             return None
+
+    async def vision_json(self, parts: list, schema: types.Schema, instruction: str, *, temperature: float = 0.0, max_tokens: int = 16000) -> dict:
+        """Read pictures and answer as JSON matching `schema` (no persona, no length cap). The strongest models are tried first.
+
+        Raises VisionError with a readable reason when no model could answer.
+        """
+        self._roll_day()
+        order = sorted(self.models, key=lambda m: "lite" in m)   # full models before the lite ones: dense tables need the best eyes
+        reason = "every Gemini model is cooling down or today's limit is reached"
+        for model in order:
+            if not self.tier_available(model) or self._calls_today >= self.daily_limit:
+                continue
+            for use_resolution in (True, False):
+                self._calls_today += 1
+                self._ensure_client()
+                config = dict(system_instruction=instruction, temperature=temperature, max_output_tokens=max_tokens,
+                              response_mime_type="application/json", response_schema=schema)
+                if use_resolution:
+                    config["media_resolution"] = types.MediaResolution.MEDIA_RESOLUTION_HIGH
+                try:
+                    response = await asyncio.wait_for(
+                        self.client.aio.models.generate_content(model=model, contents=parts, config=types.GenerateContentConfig(**config)), timeout=150)
+                    data = json.loads(response.text or "")
+                except errors.APIError as exc:
+                    code = exc.code or 0
+                    detail = " ".join(str(getattr(exc, "message", "") or "").split())[:160]
+                    if code == 400 and use_resolution:
+                        continue   # this model may not accept the high-detail setting; try once without it
+                    self._block(model, 300 if code == 429 else 60 if code >= 500 else 3600 if code in (403, 404) else 120)
+                    reason = f"Gemini ({model}) answered HTTP {code}" + (f": {detail}" if detail else "")
+                    log.warning("Vision request failed on %s (HTTP %s: %s)", model, code, detail)
+                    break
+                except (json.JSONDecodeError, ValueError):
+                    reason = f"Gemini ({model}) did not return readable data"
+                    log.warning("Vision request on %s returned unreadable JSON", model)
+                    break
+                except Exception as exc:
+                    self._block(model, 30)
+                    reason = f"Gemini ({model}) failed ({type(exc).__name__})"
+                    log.warning("Vision request failed on %s (%s)", model, type(exc).__name__)
+                    break
+                if isinstance(data, dict):
+                    self.last_model = model
+                    return data
+                reason = f"Gemini ({model}) returned the wrong kind of data"
+                break
+        raise VisionError(reason)
 
     async def aclose(self):
         self._closed = True

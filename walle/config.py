@@ -71,6 +71,9 @@ class WallEConfig:
     mood_refresh: float         # regenerate the status text at least this often (seconds)
     mood_min_change: float      # never change the status more often than this (seconds)
     instructions_channel_id: int  # channel whose messages are standing instructions for July (0 = off)
+    timetable_channel_id: int     # channel where the timetable picture is posted and scanned (0 = off)
+    timetable_post_channel_id: int  # channel where today's lessons are posted each school day (0 = off)
+    timetable_post_hour: int      # hour (owner's time zone) the daily timetable post goes out
     voice_channel_id: int       # voice channel July stays in and greets the owner in (0 = off)
 
     @classmethod
@@ -106,5 +109,8 @@ class WallEConfig:
             mood_refresh=_num("WALLE_MOOD_REFRESH_SECONDS", 7200),
             mood_min_change=_num("WALLE_MOOD_MIN_CHANGE_SECONDS", 600),
             instructions_channel_id=_int("WALLE_INSTRUCTIONS_CHANNEL_ID", 1581906766365597726),
+            timetable_channel_id=_int("WALLE_TIMETABLE_CHANNEL_ID", 1582018391420575937),
+            timetable_post_channel_id=_int("WALLE_TIMETABLE_POST_CHANNEL_ID", 1582018348294607039),
+            timetable_post_hour=min(max(int(_num("WALLE_TIMETABLE_POST_HOUR", 7)), 0), 20),
             voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 1581217241834463242),
         )

@@ -140,6 +140,96 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         finally:
             await walle._flush_after(msg.id)  # cards the AI asked for follow its answer
 
+    timetable = app_commands.Group(
+        name="timetable", description="Your school timetable, read from the picture",
+        allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True),
+        allowed_installs=app_commands.AppInstallationType(guild=True, user=True))
+
+    async def _tt_guard(i: discord.Interaction) -> bool:
+        if not await authorized(i):
+            return False
+        if i.user.id not in {walle.owner_id, *walle.guest_ids} or walle.is_guest(i.user.id):
+            await i.followup.send(embed=card("Not for you", "The timetable is only for the owner account."), ephemeral=True)
+            return False
+        return True
+
+    async def _tt_grades(i: discord.Interaction, current: str):
+        seen = []
+        for entry in walle.timetable.known_classes():
+            g = entry.get("grade", "")
+            if g and g not in seen and current.lower() in g.lower():
+                seen.append(g)
+        return [app_commands.Choice(name=g[:100], value=g[:100]) for g in seen[:25]]
+
+    async def _tt_classes(i: discord.Interaction, current: str):
+        grade = getattr(i.namespace, "grade", "") or ""
+        seen = []
+        for entry in walle.timetable.known_classes():
+            k = entry.get("klass", "")
+            if k and k not in seen and current.lower() in k.lower() and (not grade or entry.get("grade", "").lower() == grade.lower()):
+                seen.append(k)
+        return [app_commands.Choice(name=k[:100], value=k[:100]) for k in seen[:25]]
+
+    @timetable.command(name="set", description="Choose your grade and class: the timetable is read for that class")
+    @app_commands.describe(grade="Your grade, as it appears in the picture", klass="Your class, as it appears in the picture")
+    @app_commands.rename(klass="class")
+    @app_commands.autocomplete(grade=_tt_grades, klass=_tt_classes)
+    async def timetable_set(i: discord.Interaction, grade: str, klass: str):
+        if not await _tt_guard(i):
+            return
+        try:
+            label = await walle.timetable.set_class(grade, klass)
+            result, source = await walle.timetable.current()
+        except ValueError as exc:
+            await i.followup.send(embed=card("Couldn't set it", str(exc)), ephemeral=True)
+            return
+        except Exception as exc:
+            await i.followup.send(embed=card(f"Class set to {label}" if "label" in locals() else "Couldn't read it",
+                                             f"I saved your class, but reading the timetable failed: {exc}. Try `/timetable rescan`."), ephemeral=True)
+            return
+        from . import timetable as tt
+        await i.followup.send(content=f"your class is {label}. here is the week:", embed=tt.embed_week(result, source), ephemeral=True)
+
+    @timetable.command(name="show", description="Show your timetable")
+    @app_commands.describe(day="today, tomorrow, a weekday, or the whole week")
+    async def timetable_show(i: discord.Interaction, day: typing.Literal["today", "tomorrow", "week", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] = "today"):
+        if not await _tt_guard(i):
+            return
+        from . import timetable as tt
+        try:
+            result, source = await walle.timetable.current()
+        except Exception as exc:
+            await i.followup.send(embed=card("No timetable", str(exc)), ephemeral=True)
+            return
+        now = datetime.now(OWNER_TZ)
+        if day == "week":
+            e = tt.embed_week(result, source)
+        else:
+            target = now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=(tt.DAYS_EN.index(day.capitalize()) - now.weekday()) % 7)
+            e = tt.embed_day(result, target, day.capitalize())
+        await i.followup.send(embed=e, ephemeral=True)
+
+    @timetable.command(name="rescan", description="Read your class from the timetable picture again, from scratch")
+    async def timetable_rescan(i: discord.Interaction):
+        if not await _tt_guard(i):
+            return
+        from . import timetable as tt
+        try:
+            result, source = await walle.timetable.current(force=True)
+        except Exception as exc:
+            await i.followup.send(embed=card("Couldn't read it", str(exc)), ephemeral=True)
+            return
+        await i.followup.send(embed=tt.embed_week(result, source), ephemeral=True)
+
+    @timetable.command(name="post", description="Post today's timetable in the timetable channel right now")
+    async def timetable_post(i: discord.Interaction):
+        if not await _tt_guard(i):
+            return
+        status = await walle.timetable.post_today(force=True)
+        await i.followup.send(embed=card("Posted" if status == "posted" else "Couldn't post it", "Done." if status == "posted" else status), ephemeral=True)
+
+    tree.add_command(timetable)
+
     @tree.command(name="alt", description="Turn the alt account's owner access on or off")
     @everywhere
     @app_commands.describe(access="on: your alt gets July's full access like you. off: asset help only. status: just show it")

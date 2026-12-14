@@ -16,7 +16,7 @@ import logging
 import random
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from pymongo.errors import DuplicateKeyError
 
@@ -31,6 +31,7 @@ from .scheduled import Scheduled
 from .mood import MoodEngine
 from .state import StateStore
 from .instructions import Instructions
+from .timetable import Timetable
 from .voicechat import VoicePresence
 import seasons
 
@@ -128,6 +129,8 @@ class WallE:
         self.mood = MoodEngine(self) if self.config.enabled else None
         self.voice_presence = VoicePresence(self)
         self.instructions = Instructions(bot, config.instructions_channel_id, lambda: {self.owner_id, *self.guest_ids})
+        self.timetable = Timetable(bot, db.walle_timetable, lambda: self.voice, config.timetable_channel_id, config.timetable_post_channel_id,
+                                   config.timetable_post_hour, lambda: {self.owner_id, *self.guest_ids})
         self.presence_tracked = False  # True once Discord has given us the owner's presence
         self._lock = asyncio.Lock()
         self._dm: discord.DMChannel | None = None
@@ -161,11 +164,11 @@ class WallE:
             return base
         base.dm_messages = True
         base.dm_typing = True
-        if config.chat_in_servers or config.home_channel_id or config.instructions_channel_id:
+        if config.chat_in_servers or config.home_channel_id or config.instructions_channel_id or config.timetable_channel_id:
             base.guild_messages = True  # mentions/replies, the home channel and the instructions channel
         if config.home_channel_id:
             base.guild_typing = True  # typing in the home channel
-        if config.message_content or config.home_channel_id or config.instructions_channel_id:
+        if config.message_content or config.home_channel_id or config.instructions_channel_id or config.timetable_channel_id:
             base.message_content = True  # privileged; the home channel is read without pings
         if config.voice_channel_id:
             base.voice_states = True  # needed to join a voice channel and see the owner join it
@@ -201,6 +204,9 @@ class WallE:
             if self.instructions.mine(message.channel.id):
                 await self._safely(self.instructions.save(message))  # the instructions channel is for saving, not chatting
                 return
+            if self.timetable.mine(message.channel.id):
+                await self._safely(self.timetable.handle(message))  # the timetable channel is for scanning pictures, not chatting
+                return
             if not self.acts_as_owner(message.author.id):
                 if message.guild is None and message.author.id in self.guest_ids:
                     await self._safely(self.on_guest_message(message))
@@ -218,6 +224,8 @@ class WallE:
         async def on_raw_message_delete(payload: discord.RawMessageDeleteEvent):
             if self.instructions.mine(payload.channel_id):
                 self.instructions.forget([payload.message_id])
+            if self.timetable.mine(payload.channel_id):
+                self.timetable.forget_message(payload.message_id)
 
         @bot.event
         async def on_raw_bulk_message_delete(payload: discord.RawBulkMessageDeleteEvent):
@@ -268,6 +276,7 @@ class WallE:
             self.mood.start()
         self.voice_presence.start()
         self.instructions.start()
+        self.timetable.start()
         if self._reminder_task is None or self._reminder_task.done():
             self._reminder_task = asyncio.create_task(self._reminder_loop())
         if self._sched_task is None or self._sched_task.done():
@@ -288,6 +297,7 @@ class WallE:
             self._season_task.cancel()
         await self.voice_presence.stop()
         await self.instructions.stop()
+        await self.timetable.stop()
         if self._typing_task:
             self._typing_task.cancel()
         if self.mood:
@@ -717,6 +727,8 @@ class WallE:
                         outcome = {"ok": False, "summary": "That isn't something I can do for you."}
                     elif name in tools.MEMORY_TOOLS:
                         outcome = await self._memory_tool(name, args)
+                    elif name in tools.TIMETABLE_TOOLS:
+                        outcome = await self._timetable_tool(message, name, args)
                     elif name in tools.UTILITY_TOOLS:
                         outcome = await self._utility_tool(message, name, args)
                     elif name in tools.SCHEDULE_TOOLS:
@@ -761,6 +773,49 @@ class WallE:
             when = datetime.fromtimestamp(due, OWNER_TZ).strftime("%a %b %d %H:%M")
             return {"ok": True, "summary": f"Reminder set for {when} (their time): {str(args.get('text', ''))[:80]}."}
         return {"ok": False, "summary": "Unknown tool."}
+
+    async def _timetable_tool(self, message, name: str, args: dict) -> dict:
+        from . import timetable as tt
+        from .gemini import VisionError
+        if name == "set_timetable_class":
+            try:
+                label = await self.timetable.set_class(args.get("grade", ""), args.get("class", ""))
+            except ValueError as exc:
+                return {"ok": False, "summary": str(exc)}
+            return {"ok": True, "summary": f"Your timetable class is now {label}. Show or post it next if they want."}
+        if name == "post_timetable_now":
+            status = await self.timetable.post_today(force=True)
+            return {"ok": status == "posted", "summary": "Posted today's timetable in the timetable channel." if status == "posted" else f"Couldn't post it: {status}."}
+        try:
+            result, source = await self.timetable.current(force=(name == "rescan_timetable"))
+        except VisionError as exc:
+            return {"ok": False, "summary": f"I can't show the timetable: {exc}."}
+        now = datetime.now(OWNER_TZ)
+        day = str(args.get("day") or "").strip().lower()
+        if name == "rescan_timetable":
+            day = "week"
+        if day in ("", "today"):
+            target = now
+        elif day == "tomorrow":
+            target = now + timedelta(days=1)
+        elif day == "week":
+            target = None
+        else:
+            number = tt._weekday(day, None)
+            if number is None:
+                return {"ok": False, "summary": "Which day? Say today, tomorrow, a weekday or week."}
+            target = now + timedelta(days=(number - now.weekday()) % 7)
+
+        async def send_card():
+            if target is None:
+                await message.channel.send(embed=tt.embed_week(result, source), allowed_mentions=discord.AllowedMentions.none())
+            else:
+                await message.channel.send(embed=tt.embed_day(result, target, "Timetable"), allowed_mentions=discord.AllowedMentions.none())
+
+        self.after_reply(message.id, send_card)
+        body = tt.week_text(result) if target is None else f"{target.strftime('%A %d %B')}:\n" + tt.day_text(result, target.weekday()).replace("`", "")
+        warn = " Lessons marked with a question mark were not read with certainty; say so." if result.get("unsure_count") else ""
+        return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A card with it appears right after your reply.{warn}\n{body}"}
 
     async def _utility_tool(self, message, name: str, args: dict) -> dict:
         """Tools that mirror slash commands (/time, /alt) plus the secret-code DM."""

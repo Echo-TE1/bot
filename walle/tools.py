@@ -16,6 +16,7 @@ RESTORE = "restore_asset"
 
 SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
 EDIT = "edit_asset"
+TIMETABLE_TOOLS = ("show_timetable", "set_timetable_class", "rescan_timetable", "post_timetable_now")
 UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code")
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
 SERVER_TOOLS = ("manage_channels", "delete_my_messages", "purge_messages", "send_message", "add_role", "remove_role", "create_role", "delete_role", "set_nickname", "lock_channel", "create_invite", "move_member", "server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
@@ -35,6 +36,23 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
     if memory:
         found += _memory_declarations(string, integer)
         found += [
+            types.FunctionDeclaration(
+                name="show_timetable",
+                description=("Show the owner's school timetable (their grade and class, read from the picture in the timetable channel). Use it for 'what's my timetable', "
+                             "'what do I have tomorrow', 'when is maths', 'what's my first lesson on Friday'. A card follows your reply, so don't repeat every lesson; "
+                             "answer the question from the text it returns."),
+                parameters=types.Schema(type=obj, properties={"day": types.Schema(type=string, description="today (default), tomorrow, a weekday name, or week")})),
+            types.FunctionDeclaration(
+                name="set_timetable_class",
+                description="Set which grade and class is the owner's, so their timetable is read from that class (the same as /timetable set).",
+                parameters=types.Schema(type=obj, properties={"grade": types.Schema(type=string, description="e.g. 1, 2, 3 or Year 8"),
+                                                              "class": types.Schema(type=string, description="e.g. A, B or 2")}, required=["grade", "class"])),
+            types.FunctionDeclaration(
+                name="rescan_timetable",
+                description="Read the owner's class from the timetable picture again, from scratch (use when they say the timetable is wrong or they posted a new picture)."),
+            types.FunctionDeclaration(
+                name="post_timetable_now",
+                description="Post today's timetable in the timetable channel right now, instead of waiting for the daily post."),
             types.FunctionDeclaration(
                 name="set_alt_access",
                 description=("Turn the owner's alt account's full owner access on or off, or check it (the same as the /alt command). Only the main "

@@ -261,3 +261,13 @@ If the owner or alt asks July to **break protocol**, he generates a random one-t
 ### Faster, more reliable channel tools
 
 July can do **several channel changes in one call** (`manage_channels`: create, edit, move and delete channels and categories in order), so "make a Study category with notes and a voice room" is one request, not three. Names match the way Discord stores them (case, spaces versus dashes and emoji decoration are ignored), `vc`, "voice channel" or "news" count as kinds, a missing category is created on the fly, and a category can be deleted together with its channels. If a name matches several channels he now retries with an ID instead of asking you. He also gets four tool rounds per message (up from two), so a first failure is fixed in the same reply.
+
+### School timetable
+
+Post a picture of the school timetables (every grade and class, the whole week) in the timetable channel (`WALLE_TIMETABLE_CHANNEL_ID`, default `1582018391420575937`) and July scans it. Choose your grade and class with `/timetable set` (the choices come from the picture) or by asking him in words, and he reads only that class's week.
+
+Accuracy comes from several steps, not one look: he lists every grade/class in the picture, finds the box around yours (with its day and period headers), crops and enlarges it, reads it **twice** (day by day, then period by period) and merges the two. Anything the two readings disagree on is kept but marked ❓, so you know what to double-check. Readings are saved in MongoDB (`walle_timetable`), so a restart doesn't re-read the picture; post a new picture (or `/timetable rescan`) to refresh. If only one class is in the picture it is chosen for you.
+
+- `/timetable show` (today, tomorrow, a weekday or week), `/timetable set`, `/timetable rescan`, `/timetable post`. In plain words: "what do I have tomorrow?", "when is maths on Friday?", "my class is 2 B".
+- **Daily post:** each school day (Mon-Fri, or a weekend day that has lessons) at `WALLE_TIMETABLE_POST_HOUR` (default 7, Tokyo time) July posts a short line and that day's lessons in channel `1582018348294607039` (`WALLE_TIMETABLE_POST_CHANNEL_ID`). It is claimed in the database, so it can't post twice.
+- A scan that fails says so in the channel with the reason. Owner account only.
