@@ -127,9 +127,9 @@ def _asset_declarations(string, integer, array):
                 "name": types.Schema(type=string, description="Part of the asset name to search for"),
                 "kind": types.Schema(type=string, enum=["Decal", "Image", "Audio"], description="Only this kind, if they said"),
                 "count": types.Schema(type=integer, description="How many of the newest to show, 1 to 5 (default 5)"),
-                "status": types.Schema(type=string, enum=["active", "archived", "all"],
-                                       description="active = not archived (the default, also for 'my assets' or 'active assets'); "
-                                                   "archived = only archived/deleted ones; all = both. Use archived or all only if they say so."),
+                "status": types.Schema(type=string, enum=["active", "archived", "rejected", "all"],
+                                       description="active = hides archived and rejected assets (the default, also for 'my assets' or 'active assets'); "
+                                                   "archived = only archived/deleted ones; rejected = only ones Roblox rejected; all = everything. Only use the others if they say so."),
             }),
         ),
         types.FunctionDeclaration(

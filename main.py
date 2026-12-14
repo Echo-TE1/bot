@@ -925,12 +925,14 @@ async def chat_upload(message: discord.Message, request: chat_actions.UploadRequ
 
 
 def status_filter(status: str | None) -> dict:
-    """Mongo filter for 'active' (the default: not archived), 'archived' or 'all' assets."""
+    """Mongo filter: 'active' (the default) hides archived and rejected assets; 'archived', 'rejected' or 'all' show those."""
     if status == "archived":
         return {"status": "Archived"}
+    if status == "rejected":
+        return {"status": "Rejected"}
     if status == "all":
         return {}
-    return {"status": {"$ne": "Archived"}}
+    return {"status": {"$nin": ["Archived", "Rejected"]}}
 
 
 async def chat_show(message: discord.Message, request: chat_actions.ShowRequest):
@@ -1157,9 +1159,9 @@ async def banana(i: discord.Interaction, action: str = "harvest", count: app_com
 
 @tree.command(name="list", description="List tracked group assets")
 @everywhere
-@app_commands.describe(page="Page number", show="active (default, hides archived), archived, or all")
+@app_commands.describe(page="Page number", show="active (default, hides archived and rejected), archived, rejected or all")
 async def list_assets(i: discord.Interaction, page: app_commands.Range[int, 1, 100000] = 1,
-                      show: typing.Literal["active", "archived", "all"] = "active"):
+                      show: typing.Literal["active", "archived", "rejected", "all"] = "active"):
     if not await authorized(i):
         return
     rows = await assets.find({"group_id": GROUP, **status_filter(show)}).sort("_id", -1).skip((page - 1) * 5).limit(5).to_list(length=5)
