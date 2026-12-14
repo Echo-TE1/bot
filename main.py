@@ -760,6 +760,14 @@ def _command_lines() -> list[str]:
 
 
 def runtime_facts() -> str:
+    try:
+        return _runtime_facts()
+    except Exception:
+        log.warning("Could not gather runtime facts", exc_info=True)
+        return f"Uptime: {human_duration(time.time() - walle_commands.STARTED)}. (Other runtime details are unavailable right now.)"
+
+
+def _runtime_facts() -> str:
     """Live facts about the running bot itself (what /status shows, and more). Nothing here touches the database or Discord."""
     now = datetime.now(OWNER_TZ)
     up = time.time() - walle_commands.STARTED
@@ -785,7 +793,7 @@ def runtime_facts() -> str:
         lines.append(f"Chat session #{s.session}; owner presence: {'online' if s.status == 'online' else 'offline'}"
                      f"{'' if walle.presence_tracked else ' (presence unavailable, using DM activity)'}.")
         lines.append(f"Features: typing reactions {'on' if c.typing_enabled else 'off'}, server mentions {'on' if c.chat_in_servers else 'off'}, "
-                     f"mood status {'on' if c.mood_status else 'off'}, voice channel {'set' if walle.voice_presence.enabled() else 'off'}.")
+                     f"mood status {'on' if c.mood_status else 'off'}, voice channel {'set' if walle.voice_presence.enabled else 'off'}.")
         lines.append(f"Memory: {len(walle.memory.notes)} saved notes, {len(walle.memory.reminders)} pending reminders. Chat history kept: last {c.history_turns} turns.")
     ev = seasons.current(walle.today())
     if ev:
