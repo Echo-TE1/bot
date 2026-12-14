@@ -46,7 +46,7 @@ VISION_SIDE = 1280          # pictures are shrunk to this many pixels on the lon
 GUEST_NOTE = ("This is a different trusted user in their own DMs, not your owner. You know nothing about their life and you never share "
               "anything about your owner. You can only help them with the group's Roblox assets: upload, show, archive and restore.")
 RECENT_IMAGE_TTL = 1800     # "upload that" still finds a picture sent up to 30 minutes ago
-MAX_TOOL_ROUNDS = 2
+MAX_TOOL_ROUNDS = 4
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 
 

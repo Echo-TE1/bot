@@ -257,3 +257,7 @@ Anything a slash command does, July can do from chat or `/ask`: `/time` (world_t
 ### Secret code
 
 If the owner or alt asks July to **break protocol**, he generates a random one-time code (`JULY-XXXX-XXXX-XXXX`) and sends it to their DMs. The code never appears in chat or in his memory, so he can't repeat it. It is only a code: it unlocks nothing and his rules stay the same.
+
+### Faster, more reliable channel tools
+
+July can do **several channel changes in one call** (`manage_channels`: create, edit, move and delete channels and categories in order), so "make a Study category with notes and a voice room" is one request, not three. Names match the way Discord stores them (case, spaces versus dashes and emoji decoration are ignored), `vc`, "voice channel" or "news" count as kinds, a missing category is created on the fly, and a category can be deleted together with its channels. If a name matches several channels he now retries with an ID instead of asking you. He also gets four tool rounds per message (up from two), so a first failure is fixed in the same reply.

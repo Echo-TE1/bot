@@ -18,7 +18,7 @@ SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
 EDIT = "edit_asset"
 UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code")
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
-SERVER_TOOLS = ("delete_my_messages", "purge_messages", "send_message", "add_role", "remove_role", "create_role", "delete_role", "set_nickname", "lock_channel", "create_invite", "move_member", "server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
+SERVER_TOOLS = ("manage_channels", "delete_my_messages", "purge_messages", "send_message", "add_role", "remove_role", "create_role", "delete_role", "set_nickname", "lock_channel", "create_invite", "move_member", "server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
 
 
 def declarations(assets: bool = True, server: bool = True, memory: bool = True, bananas: bool = True) -> list[types.Tool]:
@@ -178,8 +178,8 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
                              "Announcement, forum and stage channels need Community enabled on the server."),
                 parameters=types.Schema(type=obj, properties={
                     "name": types.Schema(type=string),
-                    "kind": types.Schema(type=string, enum=["text", "voice", "announcement", "forum", "stage", "category", "thread"], description="text (default)"),
-                    "category": types.Schema(type=string, description="Put it under this existing category, if they said"),
+                    "kind": types.Schema(type=string, description="text (default), voice, announcement, forum, stage, category or thread"),
+                    "category": types.Schema(type=string, description="Put it under this category, if they said (it is created if it doesn't exist)"),
                     "parent": types.Schema(type=string, description="For a thread: the channel it goes in"),
                     "private": types.Schema(type=boolean, description="For a thread: make it private"),
                     "topic": types.Schema(type=string, description="Topic, or a forum thread's first post"),
@@ -194,7 +194,8 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
                     "channel": types.Schema(type=string, description="Channel name, #mention or ID"),
                     "category": types.Schema(type=string, description="Category to move it into, or 'none'"),
                     "position": types.Schema(type=string, description="top, bottom, above or below (with relative_to), or a number"),
-                    "relative_to": types.Schema(type=string, description="Another channel to go above or below")}, required=["channel"])),
+                    "relative_to": types.Schema(type=string, description="Another channel to go above or below"),
+                    "kind": types.Schema(type=string, description="Optional: text, voice, category... when several channels share the name")}, required=["channel"])),
             types.FunctionDeclaration(
                 name="edit_channel",
                 description="Change a channel or thread: rename it, or change its topic, slowmode, age restriction, voice user limit or bitrate, or archive or lock a thread.",
@@ -207,10 +208,38 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
                     "user_limit": types.Schema(type=integer, description="Voice or stage: 0 means no limit, up to 99"),
                     "bitrate_kbps": types.Schema(type=integer, description="Voice or stage bitrate in kbps"),
                     "archived": types.Schema(type=boolean, description="Threads only"),
-                    "locked": types.Schema(type=boolean, description="Threads only")}, required=["channel"])),
+                    "locked": types.Schema(type=boolean, description="Threads only"),
+                    "kind": types.Schema(type=string, description="Optional: text, voice, category... when several channels share the name")}, required=["channel"])),
             types.FunctionDeclaration(
-                name="delete_channel", description="Delete a channel.",
-                parameters=types.Schema(type=obj, properties={"channel": types.Schema(type=string, description="Channel name, #mention or ID")}, required=["channel"])),
+                name="delete_channel", description="Delete a channel, thread or category. It happens at once. For a category, include_channels=true also deletes the channels inside it (otherwise they just lose their category).",
+                parameters=types.Schema(type=obj, properties={
+                    "channel": types.Schema(type=string, description="Channel or category name, #mention or ID"),
+                    "kind": types.Schema(type=string, description="Optional: text, voice, category... when several channels share the name"),
+                    "include_channels": types.Schema(type=boolean, description="Categories only: also delete everything inside")}, required=["channel"])),
+            types.FunctionDeclaration(
+                name="manage_channels",
+                description=("Do SEVERAL channel or category changes in one call, in order: create, edit (also rename), move and delete. Use it whenever they want "
+                             "more than one change (for example a category with three channels in it, or tidying a lot of channels), because it is much faster "
+                             "than one call per change. A step can refer to something an earlier step created by its name. Each step is an object with 'action' "
+                             "(create, edit, move or delete) plus the same fields as create_channel, edit_channel, move_channel or delete_channel "
+                             "(name, kind, category, channel, new_name, topic, position, relative_to, include_channels ...). Everything runs at once, no confirmation."),
+                parameters=types.Schema(type=obj, properties={"steps": types.Schema(type=array, items=types.Schema(type=obj, properties={
+                    "action": types.Schema(type=string, enum=["create", "edit", "move", "delete"]),
+                    "name": types.Schema(type=string, description="create: the new name"),
+                    "kind": types.Schema(type=string, description="create: text, voice, announcement, forum, stage, category or thread. edit/move/delete: optional hint when names repeat"),
+                    "category": types.Schema(type=string, description="create/move: the category to put it in (made if it doesn't exist when creating)"),
+                    "channel": types.Schema(type=string, description="edit/move/delete: the channel, category or thread (name, #mention or ID)"),
+                    "new_name": types.Schema(type=string),
+                    "topic": types.Schema(type=string),
+                    "slowmode_seconds": types.Schema(type=integer),
+                    "nsfw": types.Schema(type=boolean),
+                    "user_limit": types.Schema(type=integer),
+                    "bitrate_kbps": types.Schema(type=integer),
+                    "position": types.Schema(type=string, description="move: top, bottom, above, below or a number"),
+                    "relative_to": types.Schema(type=string),
+                    "parent": types.Schema(type=string, description="create thread: the channel it goes in"),
+                    "private": types.Schema(type=boolean),
+                    "include_channels": types.Schema(type=boolean, description="delete category: also delete the channels inside")}, required=["action"]))}, required=["steps"])),
         ]
     return [types.Tool(function_declarations=found)] if found else []
 

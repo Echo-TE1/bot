@@ -173,30 +173,76 @@ CHANNEL_KINDS = ("text", "voice", "category", "announcement", "forum", "stage", 
 MAX_SLOWMODE = 21600
 
 
+def _norm(text) -> str:
+    """Compare names the way Discord stores them: case-insensitive, with spaces, dashes, underscores, emoji and decoration ignored."""
+    return re.sub(r"[\W_]+", "-", str(text or "").lower().replace("＃", "#"), flags=re.UNICODE).strip("-")
+
+
+_KIND_ALIASES = {
+    "text": "text", "text channel": "text", "chat": "text", "channel": "text", "txt": "text",
+    "voice": "voice", "voice channel": "voice", "vc": "voice", "voice chat": "voice", "call": "voice",
+    "announcement": "announcement", "announcements": "announcement", "announcement channel": "announcement", "news": "announcement", "news channel": "announcement",
+    "forum": "forum", "forum channel": "forum", "stage": "stage", "stage channel": "stage",
+    "category": "category", "categories": "category", "category channel": "category", "folder": "category",
+    "thread": "thread", "threads": "thread",
+}
+
+
+def _kind(value, default: str | None = "text") -> str | None:
+    """'vc', 'Voice Channel', 'news' ... -> one of CHANNEL_KINDS (or `default` when empty)."""
+    raw = re.sub(r"\s+", " ", str(value or "").strip().lower())
+    if not raw:
+        return default
+    return _KIND_ALIASES.get(raw) or _KIND_ALIASES.get(raw.rstrip("s"))
+
+
+def _is_kind(channel, kind: str | None) -> bool:
+    if not kind:
+        return True
+    t = channel.type
+    return {"text": t == discord.ChannelType.text, "voice": t == discord.ChannelType.voice, "category": t == discord.ChannelType.category,
+            "announcement": t == discord.ChannelType.news, "forum": t == discord.ChannelType.forum, "stage": t == discord.ChannelType.stage_voice,
+            "thread": isinstance(channel, discord.Thread)}.get(kind, True)
+
+
 def _find_category(guild: discord.Guild, text) -> discord.CategoryChannel:
-    wanted = str(text).strip().lower().lstrip("#")
-    found = next((c for c in guild.categories if c.name.lower() == wanted), None) or \
-        next((c for c in guild.categories if wanted and wanted in c.name.lower()), None)
+    wanted = _norm(str(text).lstrip("#"))
+    cats = list(guild.categories)
+    found = (next((c for c in cats if _norm(c.name) == wanted), None) or next((c for c in cats if wanted and _norm(c.name).startswith(wanted)), None)
+             or next((c for c in cats if wanted and wanted in _norm(c.name)), None))
     if found is None:
-        raise Refusal(f"There's no category called \"{text}\".")
+        have = ", ".join(c.name for c in cats[:12]) or "none yet"
+        raise Refusal(f"There's no category called \"{text}\". Existing categories: {have}.")
     return found
 
 
-def _find_channel(guild: discord.Guild, text) -> discord.abc.GuildChannel | discord.Thread:
-    """A channel (or thread) by #mention, ID or name. Several matches come back as a question."""
+def _find_channel(guild: discord.Guild, text, kind: str | None = None) -> discord.abc.GuildChannel | discord.Thread:
+    """A channel (or thread) by #mention, ID or name. Matching ignores case, spaces versus dashes and emoji decoration;
+    `kind` (text, voice, category ...) picks between same-named channels."""
     wanted = str(text or "").strip()
     found = _ID.search(wanted)
     if found:
         channel = guild.get_channel_or_thread(int(found.group()))
     else:
-        needle = wanted.lstrip("#").lower()
-        pool = list(guild.channels) + list(guild.threads)
-        matches = [c for c in pool if c.name.lower() == needle] or [c for c in pool if needle and needle in c.name.lower()]
+        needle = _norm(wanted.lstrip("#"))
+        pool = [c for c in list(guild.channels) + list(guild.threads) if _is_kind(c, kind)]
+        matches = []
+        for test in (lambda n: n == needle, lambda n: bool(needle) and n.startswith(needle), lambda n: bool(needle) and needle in n):
+            matches = [c for c in pool if test(_norm(c.name))]
+            if matches:
+                break
         if len(matches) > 1:
-            raise Refusal("Several channels match: " + ", ".join(f"{c.name} ({c.id})" for c in matches[:5]) + ". Ask which one.")
+            same = [c for c in matches if _norm(c.name) == needle]
+            if len(same) == 1:
+                matches = same
+        if len(matches) > 1:
+            listing = ", ".join(f"{c.name} [{_kind_of(c)}, id {c.id}]" for c in matches[:6])
+            raise Refusal(f"Several channels match \"{wanted}\": {listing}. Pick the one they most likely mean and retry with its ID; "
+                          "only ask them if you truly can't tell.")
         channel = matches[0] if matches else None
     if channel is None:
-        raise Refusal(f"I couldn't find a channel called \"{wanted}\".")
+        names = ", ".join(c.name for c in list(guild.channels)[:15] if not isinstance(c, discord.CategoryChannel))
+        raise Refusal(f"I couldn't find a channel called \"{wanted}\". Channels I can see: {names or 'none'}. Retry with the right name or ID.")
     return channel
 
 
@@ -631,14 +677,23 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             raw = re.sub(r"\s+", " ", str(args.get("name") or "")).strip()[:100]
             if not raw:
                 raise Refusal("What should the channel be called?")
-            kind = str(args.get("kind") or "text").lower()
-            if kind in ("news", "announcements"):
-                kind = "announcement"
+            kind = _kind(args.get("kind"), "text")
             if kind not in CHANNEL_KINDS:
                 raise Refusal("I can make text, voice, announcement, forum, stage and category channels, and threads.")
             if kind != "thread":
                 _need(guild, "manage_channels", doing=f"create a {kind} channel")
-            category = _find_category(guild, args["category"]) if args.get("category") and kind not in ("category", "thread") else None
+            category = None
+            made_category = False
+            if args.get("category") and kind not in ("category", "thread"):
+                try:
+                    category = _find_category(guild, args["category"])
+                except Refusal:
+                    # "put it under Games" when Games doesn't exist yet: make it, so one request is enough
+                    try:
+                        category = await guild.create_category(re.sub(r"\s+", " ", str(args["category"])).strip()[:100], reason=reason)
+                        made_category = True
+                    except discord.Forbidden:
+                        raise _forbidden("create the category")
             topic = str(args.get("topic") or "")[:1024] or None
             slowmode = _count(args, "slowmode_seconds", 0, MAX_SLOWMODE)
             limit = _count(args, "user_limit", 0, 99)
@@ -675,12 +730,12 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
                 if kind in ("announcement", "forum", "stage") and exc.status == 400:
                     raise Refusal(f"Discord won't make {kind} channels here: the server needs Community turned on for that.")
                 raise
-            where = f" under **{category.name}**" if category else ""
+            where = (f" under **{category.name}**" + (" (I made that category too)" if made_category else "")) if category else ""
             return {"ok": True, "summary": f"Created the {_kind_of(channel)} {channel.mention if hasattr(channel, 'mention') else channel.name}{where} in {guild.name}."}
 
         if name == "move_channel":
             _need(guild, "manage_channels", doing="move channels")
-            channel = _find_channel(guild, args.get("channel"))
+            channel = _find_channel(guild, args.get("channel"), _kind(args.get("kind"), None))
             if isinstance(channel, discord.Thread):
                 raise Refusal("Threads can't be moved; they belong to the channel they were made in.")
             is_category = isinstance(channel, discord.CategoryChannel)
@@ -722,7 +777,7 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             return {"ok": True, "summary": f"Moved {channel.name}{into} {where}.".replace("  ", " ")}
 
         if name == "edit_channel":
-            channel = _find_channel(guild, args.get("channel"))
+            channel = _find_channel(guild, args.get("channel"), _kind(args.get("kind"), None))
             _need(guild, "manage_threads" if isinstance(channel, discord.Thread) else "manage_channels", channel=channel if isinstance(channel, discord.Thread) else None,
                   doing="edit that thread" if isinstance(channel, discord.Thread) else "edit channels")
             changes: dict = {}
@@ -775,7 +830,7 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             return {"ok": True, "summary": f"Updated {_kind_of(channel)} {channel.name}: " + ", ".join(parts[k] for k in changes) + "."}
 
         if name == "delete_channel":
-            channel = _find_channel(guild, args.get("channel"))
+            channel = _find_channel(guild, args.get("channel"), _kind(args.get("kind"), None))
             _need(guild, "manage_threads" if isinstance(channel, discord.Thread) else "manage_channels", channel=channel if isinstance(channel, discord.Thread) else None,
                   doing="delete that thread" if isinstance(channel, discord.Thread) else "delete channels")
             protected_channels = keep_channels | {c.id for c in (guild.rules_channel, guild.public_updates_channel, guild.system_channel) if c}
@@ -783,13 +838,46 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
                 raise Refusal("I won't delete that one: it's my own chat/voice channel or a channel the server needs.")
 
             async def do():
+                gone = 0
                 try:
+                    if isinstance(channel, discord.CategoryChannel) and args.get("include_channels"):
+                        for child in list(channel.channels):
+                            if child.id in protected_channels:
+                                continue   # my own channels and the ones the server needs stay (they become uncategorized)
+                            await child.delete(reason=reason)
+                            gone += 1
                     await channel.delete(reason=reason)
                 except discord.Forbidden:
                     raise _forbidden("delete that channel")
-                return f"✅ Deleted **{channel.name}**."
+                inside = f" and the {gone} channel(s) inside it" if gone else ""
+                return f"✅ Deleted **{channel.name}**{inside}."
 
             return await _ask(message, allowed, f"Delete the channel **{channel.name}** from **{guild.name}**? This can't be undone.", do)
+
+        if name == "manage_channels":
+            steps = args.get("steps") or []
+            if not isinstance(steps, list) or not steps:
+                raise Refusal("Give me the steps to do.")
+            results = []
+            ok_count = 0
+            for number, step in enumerate(steps[:25], 1):
+                if not isinstance(step, dict):
+                    continue
+                action = str(step.get("action", "")).strip().lower()
+                tool = {"create": "create_channel", "make": "create_channel", "add": "create_channel", "edit": "edit_channel", "rename": "edit_channel",
+                        "update": "edit_channel", "move": "move_channel", "delete": "delete_channel", "remove": "delete_channel"}.get(action)
+                if tool is None:
+                    results.append(f"{number}. ❌ unknown action \"{action}\"")
+                    continue
+                sub_args = {k: v for k, v in step.items() if k != "action" and v not in (None, "")}
+                done = await run(tool, sub_args, message, bot, allowed, home_channel_id, keep_channels)
+                ok_count += bool(done["ok"])
+                results.append(f"{number}. {'✅' if done['ok'] else '❌'} {done['summary']}")
+            more = f" ({len(steps) - 25} extra steps were skipped, the limit is 25)" if len(steps) > 25 else ""
+            failed = len(results) - ok_count
+            head = f"Did {ok_count} of {len(results)} steps{more}."
+            tail = " Retry only the failed steps (fix them from the reason shown)." if failed else ""
+            return {"ok": failed == 0, "summary": head + tail + "\n" + "\n".join(results)}
 
         return {"ok": False, "summary": "Unknown action."}
     except Refusal as exc:
