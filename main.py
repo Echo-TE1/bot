@@ -969,6 +969,8 @@ async def chat_actions_handler(message: discord.Message) -> bool:
         request = chat_actions.parse_show(text)
         if request is None:
             return False
+        if walle.enabled and walle.voice.available():
+            return False  # the AI understands the request itself (cards, names, IDs, filters) and answers what was asked
     if not await chat_allowed(message):
         return False
     if isinstance(request, chat_actions.UploadRequest):
@@ -1047,10 +1049,11 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
         rows = await assets.find(query).sort("_id", -1).limit(limit).to_list(length=limit)
         if not rows:
             return {"ok": False, "summary": "No matching assets found."}
-        listing = "\n".join(f"- {r.get('name', '?')[:40]} (ID {r['asset_id']}, {r.get('type')})" for r in rows)
+        listing = "\n".join(f"- {r.get('name', '?')[:40]} | ID {r['asset_id']} | {r.get('type')} | {r.get('status')}" for r in rows)
         more = f" Showing the newest {len(rows)} of {total}." if total > len(rows) else ""
         return {"ok": True, "summary": f"{total} matching asset(s).{more} Names, newest first:\n{listing}\n"
-                                       "Reply with the names as a tidy '-' list (add the ID only if they asked). Don't show picture cards."}
+                                       "Answer exactly what they asked for, as a tidy '-' list: only names if they asked for names, names with IDs if they asked for IDs too, "
+                                       "plus type or status only if they asked. Don't show picture cards."}
     if name == "show_assets":
         query: dict = {"group_id": GROUP}
         ids = [str(i) for i in (args.get("asset_ids") or []) if str(i).isdigit()][:chat_actions.MAX_SHOWN]

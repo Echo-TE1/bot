@@ -137,7 +137,7 @@ def _asset_declarations(string, integer, array):
             name=LIST,
             description=(
                 "List the NAMES of the owner's assets as plain text, with no picture cards. Use it when they ask to name, list or "
-                "count their assets, 'what assets do I have', or want the names or IDs. Use show_assets only when they want to see the pictures."
+                "count their assets, 'what assets do I have', or want the names and/or IDs (for example 'give me all assets name and ID'). Use show_assets only when they want to see the pictures."
             ),
             parameters=types.Schema(type=types.Type.OBJECT, properties={
                 "name": types.Schema(type=string, description="Only assets whose name contains this"),

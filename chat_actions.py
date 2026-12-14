@@ -89,7 +89,7 @@ def wants_show(text: str, has_attachments: bool = False) -> bool:
     return not has_attachments and bool(_SHOW_VERB.search(text) and _ASSET_NOUN.search(text))
 
 
-_NAMES_ONLY = re.compile(r"\b(?:names?|list|count|how\s+many|what\s+(?:assets|decals|images|audios?)\s+do)\b", re.IGNORECASE)
+_NAMES_ONLY = re.compile(r"\b(?:names?|ids?|list|count|how\s+many|what\s+(?:assets|decals|images|audios?)\s+do)\b", re.IGNORECASE)
 _WANTS_PICTURES = re.compile(r"\b(?:show|display|see|view|pull\s+up|bring\s+up|picture|pictures|pics?|cards?|preview|look)\b", re.IGNORECASE)
 
 
