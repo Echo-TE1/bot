@@ -14,6 +14,7 @@ import asyncio
 import io
 import logging
 import random
+import re
 import secrets
 import time
 from datetime import datetime, timedelta
@@ -94,6 +95,12 @@ def _tool_names() -> tuple[str, ...]:
         declared = tools.declarations(assets=True, server=True, memory=True, bananas=True)
         _TOOL_NAMES = tuple(sorted({f.name for t in declared for f in t.function_declarations}))
     return _TOOL_NAMES
+
+
+def _typed_tool(text: str) -> str | None:
+    """The first tool name the model typed in its reply, if any."""
+    found = re.search(rf"(?<![\w-])({'|'.join(sorted((re.escape(n) for n in _tool_names()), key=len, reverse=True))})(?![\w-])", text)
+    return found.group(1) if found else None
 
 
 def _strip_tool_json(text: str) -> tuple[str, bool]:
@@ -715,12 +722,14 @@ class WallE:
         """Let the AI answer, run any tools it asks for, then let it say how it went."""
         declared = tools.declarations(assets=assets, server=self.tool_handler is not None and not guest, memory=not guest, bananas=not guest)
         summaries: list[str] = []
+        force: str | None = None
         for round_number in range(MAX_TOOL_ROUNDS + 1):
             allow_tools = round_number < MAX_TOOL_ROUNDS
             result = await self.voice.generate(
                 contents, max_tokens=1200, temperature=0.9, tools=declared if allow_tools else None, urgent=True,
-                max_chars=self.config.chat_reply_chars,
+                max_chars=self.config.chat_reply_chars, **({"force_tool": force} if force and allow_tools else {}),
             )
+            force = None
             if not isinstance(result, ToolTurn):
                 if isinstance(result, str) and allow_tools and not summaries:
                     rest, stray = _strip_tool_json(result)
@@ -728,6 +737,7 @@ class WallE:
                         # The model typed a tool call as text instead of making it. Ask again to make it properly.
                         log.warning("The AI wrote a tool call as text (%s); asking it to make the call", result[:80].replace("\n", " "))
                         typed = result.strip()[:400]
+                        force = _typed_tool(result)   # the retry is made to call exactly that tool
                         contents = contents + [
                             types.Content(role="model", parts=[types.Part.from_text(text=typed)]),
                             types.Content(role="user", parts=[types.Part.from_text(text=(

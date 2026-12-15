@@ -93,7 +93,7 @@ class GeminiVoice:
             self.client = genai.Client(api_key=self._api_key)
             self._closed = False
 
-    async def _ask(self, model: str, contents, max_tokens: int, temperature: float, tools=None, max_chars: int | None = None):
+    async def _ask(self, model: str, contents, max_tokens: int, temperature: float, tools=None, max_chars: int | None = None, force_tool: str | None = None):
         max_chars = max_chars or self.max_chars
         self._ensure_client()
         response = await asyncio.wait_for(
@@ -109,6 +109,9 @@ class GeminiVoice:
                     tools=tools or None,
                     # The bot runs the tools itself (they need Discord and Roblox), never the SDK.
                     automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True) if tools else None,
+                    # After the model typed a tool call as text, the retry must really call it.
+                    tool_config=(types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="ANY", allowed_function_names=[force_tool]))
+                                 if tools and force_tool else None),
                 ),
             ),
             timeout=(45 if tools else 35) if max_chars > 600 else (30 if tools else 20),
@@ -119,7 +122,8 @@ class GeminiVoice:
                 return ToolTurn([(c.name, dict(c.args or {})) for c in calls], response.candidates[0].content)
         return clean(response.text, max_chars)
 
-    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None, urgent: bool = False, max_chars: int | None = None):
+    async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None, urgent: bool = False, max_chars: int | None = None,
+                       force_tool: str | None = None):
         """A line of text, or a ToolTurn when `tools` were given and the model wants to call one. None if no tier answered."""
         # Thinking models spend output tokens on reasoning; too small a cap leaves an empty answer.
         max_tokens = max(max_tokens, 256)
@@ -138,7 +142,7 @@ class GeminiVoice:
                 self._last_call = time.monotonic()
                 self._calls_today += 1
                 try:
-                    line = await self._ask(model, contents, max_tokens, temperature, tools, max_chars)
+                    line = await self._ask(model, contents, max_tokens, temperature, tools, max_chars, force_tool)
                 except errors.APIError as exc:
                     code = exc.code or 0
                     detail = " ".join(str(getattr(exc, "message", "") or "").split())[:200]
