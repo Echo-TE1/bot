@@ -261,6 +261,15 @@ _POSE_START = re.compile(
 _POSE_PROP = re.compile(r"\b(?:tie|banana|tail|suit|tree|lights|snow|scarf|hat|fur|whiskers|branch|vine)\b", re.I)
 
 
+# "... super quick under the cozy holiday lights": scenery July must not describe
+_SCENE = re.compile(r"[,;]?\s*\b(?:under|by|beside|near|next to|in front of|around|among)\s+(?:the\s+|me\s+|my\s+)?(?:[\w-]+\s+){0,3}"
+                    r"(?:lights|fairy lights|christmas tree|holiday tree|decorations|garland|mistletoe)\b", re.I)
+
+
+def strip_scene(text: str) -> str:
+    return re.sub(r"[ \t]{2,}", " ", _SCENE.sub("", text)).strip()
+
+
 def strip_pose_lines(text: str) -> str:
     """Drop a trailing line that only narrates July's pose or surroundings; real answers never start that way."""
     lines = text.rstrip().split("\n")
@@ -274,7 +283,7 @@ def strip_pose_lines(text: str) -> str:
 def clean(text, max_chars: int = 400) -> str | None:
     if not text:
         return None
-    text = strip_pose_lines(_tidy(text.strip()).strip('"').strip()).strip()
+    text = strip_scene(strip_pose_lines(_tidy(text.strip()).strip('"').strip())).strip()
     if not text:
         return None
     for prefix in ("July:", "july:", "JULY:", "R2-B0:", "R2B0:", "r2-b0:", "UNIT-7:", "Unit-7:", "UNIT7:", "WALL-E:", "Wall-E:", "WALLE:"):

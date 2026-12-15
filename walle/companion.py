@@ -84,13 +84,29 @@ def human_duration(seconds: float) -> str:
 _TOOL_KEYS = {"asset_ids", "name", "kind", "count", "fact", "about", "user", "reason", "channel", "text", "when", "minutes", "access", "title"}
 
 
+_TOOL_NAMES: tuple[str, ...] = ()
+
+
+def _tool_names() -> tuple[str, ...]:
+    global _TOOL_NAMES
+    if not _TOOL_NAMES:
+        declared = tools.declarations(assets=True, server=True, memory=True, bananas=True)
+        _TOOL_NAMES = tuple(sorted({f.name for t in declared for f in t.function_declarations}))
+    return _TOOL_NAMES
+
+
 def _strip_tool_json(text: str) -> tuple[str, bool]:
     """Remove a JSON object the model typed as text (like {"asset_ids": [...]}). Returns (remaining text, whether one was found)."""
     import json
     import re
     found = False
     out = text
-    call = re.compile(r"\b(?:show_assets|list_assets|upload_asset|delete_asset|restore_asset|harvest_banana|banana_collection)\s*\([^)]*\)")
+    names = "|".join(sorted((re.escape(n) for n in _tool_names()), key=len, reverse=True))
+    call = re.compile(rf"\b(?:{names})\s*\([^)]*\)")
+    bare = re.compile(rf"(?im)^[ \t>*`_-]*(?:{names})[ \t`*_]*(?:\([^)\n]*\))?[ \t`*_.!]*$")   # a line that is just a tool name, like "show_timetable"
+    if bare.search(out):
+        found = True
+        out = bare.sub("", out)
     if call.search(out):  # a call written like code, e.g. declarations: [show_assets(asset="Rose")]
         found = True
         out = re.sub(r"(?im)^\s*(?:declarations?|tool|function|call)s?\s*:\s*\[?[^\n]*$", lambda m: "" if call.search(m.group(0)) else m.group(0), out)
@@ -130,7 +146,8 @@ class WallE:
         self.voice_presence = VoicePresence(self)
         self.instructions = Instructions(bot, config.instructions_channel_id, lambda: {self.owner_id, *self.guest_ids})
         self.timetable = Timetable(bot, db.walle_timetable, lambda: self.voice, config.timetable_channel_id, config.timetable_post_channel_id,
-                                   config.timetable_post_hour, lambda: {self.owner_id, *self.guest_ids})
+                                   config.timetable_post_hour, lambda: {self.owner_id, *self.guest_ids},
+                                   config.timetable_understanding_channel_id)
         self.presence_tracked = False  # True once Discord has given us the owner's presence
         self._lock = asyncio.Lock()
         self._dm: discord.DMChannel | None = None

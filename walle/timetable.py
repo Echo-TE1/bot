@@ -19,6 +19,7 @@ import io
 import logging
 import re
 import time
+import unicodedata
 from datetime import datetime
 
 import discord
@@ -53,16 +54,20 @@ def _obj(**props):
 
 
 INVENTORY_SCHEMA = _obj(
+    title=types.Schema(type=_S),
     classes=types.Schema(type=_A, items=_obj(grade=types.Schema(type=_S), klass=types.Schema(type=_S), label=types.Schema(type=_S))),
     days=types.Schema(type=_A, items=types.Schema(type=_S)),
     layout=types.Schema(type=_S),
 )
-LOCATE_SCHEMA = _obj(found=types.Schema(type=_B), box_2d=types.Schema(type=_A, items=types.Schema(type=_I)), layout=types.Schema(type=_S))
+_BOX = types.Schema(type=_A, items=types.Schema(type=_I))
+LOCATE_SCHEMA = _obj(found=types.Schema(type=_B), data_box=_BOX, header_box=_BOX, layout=types.Schema(type=_S))
 _LESSON = _obj(period=types.Schema(type=_I), start=types.Schema(type=_S), end=types.Schema(type=_S), subject=types.Schema(type=_S),
-               teacher=types.Schema(type=_S), room=types.Schema(type=_S), note=types.Schema(type=_S), unsure=types.Schema(type=_B))
+               subject_full=types.Schema(type=_S), teacher=types.Schema(type=_S), room=types.Schema(type=_S), note=types.Schema(type=_S), unsure=types.Schema(type=_B))
 READ_SCHEMA = _obj(
     grade=types.Schema(type=_S), klass=types.Schema(type=_S), label=types.Schema(type=_S),
-    days=types.Schema(type=_A, items=_obj(weekday=types.Schema(type=_I), day_label=types.Schema(type=_S), lessons=types.Schema(type=_A, items=_LESSON))),
+    week_label=types.Schema(type=_S),
+    days=types.Schema(type=_A, items=_obj(weekday=types.Schema(type=_I), day_label=types.Schema(type=_S), date_label=types.Schema(type=_S),
+                                          day_note=types.Schema(type=_S), lessons=types.Schema(type=_A, items=_LESSON))),
     notes=types.Schema(type=_S),
 )
 
@@ -72,7 +77,17 @@ SYSTEM = ("You read school timetable pictures with great care. Copy text exactly
 
 
 def _norm(text) -> str:
-    return re.sub(r"[\W_]+", "", str(text or "").lower(), flags=re.UNICODE)
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", str(text or "")).lower(), flags=re.UNICODE)
+
+
+_KANJI_DIGITS = str.maketrans("一二三四五六七八九", "123456789")
+
+
+def _part(text) -> str:
+    """A grade or class name without its unit word: '1年' and 'Grade 1' and '一' all become '1'; '3組' and 'Class 3' become '3'."""
+    s = _norm(text).translate(_KANJI_DIGITS)
+    s = re.sub(r"(?:年生|年|組|班|クラス|grade|class|year|form)", "", s)
+    return s
 
 
 def _weekday(label: str, given) -> int | None:
@@ -89,7 +104,7 @@ def _weekday(label: str, given) -> int | None:
 
 
 def class_key(grade: str, klass: str) -> str:
-    return f"{_norm(grade)}|{_norm(klass)}"
+    return f"{_part(grade)}|{_part(klass)}"
 
 
 def _hash(key: str) -> str:
@@ -127,6 +142,64 @@ def prepare(data: bytes, box=None) -> tuple[bytes, str]:
     return out.getvalue(), "image/jpeg"
 
 
+def compose(data: bytes, header_box, data_box) -> tuple[bytes, str]:
+    """One enlarged picture holding the headers and ONLY the chosen class's cells, with every other class cut away.
+
+    Tables like "days across the top, one row per class" have the headers far from the class's row, so the two areas are cut
+    out separately and stacked (or placed side by side for the other orientation).
+    """
+    from PIL import Image, ImageOps
+    image = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    w, h = image.size
+
+    def cut(box):
+        ymin, xmin, ymax, xmax = box
+        py, px = (ymax - ymin) * 0.04, (xmax - xmin) * 0.01
+        return image.crop((int(max(0, (xmin - px) / 1000 * w)), int(max(0, (ymin - py) / 1000 * h)),
+                           int(min(w, (xmax + px) / 1000 * w)), int(min(h, (ymax + py) / 1000 * h))))
+
+    def overlap(a0, a1, b0, b1):
+        return max(0, min(a1, b1) - max(a0, b0)) / max(1, min(a1 - a0, b1 - b0))
+
+    head, body = (header_box, cut(data_box)) if header_box else (None, cut(data_box))
+    if head is None:
+        pieces, vertical = [body], True
+    else:
+        top = cut(head)
+        if overlap(head[1], head[3], data_box[1], data_box[3]) >= 0.6 and overlap(head[0], head[2], data_box[0], data_box[2]) < 0.5:
+            pieces, vertical = ([top, body] if head[0] <= data_box[0] else [body, top]), True
+        elif overlap(head[0], head[2], data_box[0], data_box[2]) >= 0.6 and overlap(head[1], head[3], data_box[1], data_box[3]) < 0.5:
+            pieces, vertical = ([top, body] if head[1] <= data_box[1] else [body, top]), False
+        else:   # overlapping or oddly placed: one rectangle around both
+            union = [min(head[0], data_box[0]), min(head[1], data_box[1]), max(head[2], data_box[2]), max(head[3], data_box[3])]
+            pieces, vertical = [cut(union)], True
+    gap = 14
+    if vertical:
+        width = max(p.width for p in pieces)
+        canvas = Image.new("RGB", (width, sum(p.height for p in pieces) + gap * (len(pieces) - 1)), "white")
+        y = 0
+        for p in pieces:
+            canvas.paste(p, ((width - p.width) // 2, y))
+            y += p.height + gap
+    else:
+        height = max(p.height for p in pieces)
+        canvas = Image.new("RGB", (sum(p.width for p in pieces) + gap * (len(pieces) - 1), height), "white")
+        x = 0
+        for p in pieces:
+            canvas.paste(p, (x, (height - p.height) // 2))
+            x += p.width + gap
+    longest = max(canvas.size)
+    if longest < 1800:
+        scale = 1800 / longest
+        canvas = canvas.resize((int(canvas.width * scale), int(canvas.height * scale)), Image.LANCZOS)
+    elif longest > 2800:
+        scale = 2800 / longest
+        canvas = canvas.resize((int(canvas.width * scale), int(canvas.height * scale)), Image.LANCZOS)
+    out = io.BytesIO()
+    canvas.save(out, "JPEG", quality=93)
+    return out.getvalue(), "image/jpeg"
+
+
 def valid_box(box) -> list[int] | None:
     try:
         ymin, xmin, ymax, xmax = (int(v) for v in box)
@@ -139,9 +212,10 @@ def valid_box(box) -> list[int] | None:
 
 
 # ---------------------------------------------------------------- merging two readings
-def _lessons(reading: dict) -> dict[tuple[int, int], dict]:
+def _lessons(reading: dict, meta: dict) -> dict[tuple[int, int], dict]:
     found: dict[tuple[int, int], dict] = {}
     labels: dict[int, str] = {}
+    meta.clear()
     for index, day in enumerate(reading.get("days") or []):
         wd = _weekday(day.get("day_label"), day.get("weekday"))
         if wd is None:
@@ -149,12 +223,14 @@ def _lessons(reading: dict) -> dict[tuple[int, int], dict]:
         if wd is None:
             continue
         labels.setdefault(wd, str(day.get("day_label") or DAYS_EN[wd]).strip())
+        meta[wd] = {"date_label": " ".join(str(day.get("date_label") or "").split()), "day_note": " ".join(str(day.get("day_note") or "").split())}
         for lesson in day.get("lessons") or []:
             try:
                 period = int(lesson.get("period"))
             except (TypeError, ValueError):
                 continue
             found[(wd, period)] = {**lesson, "period": period, "subject": " ".join(str(lesson.get("subject") or "").split()),
+                                   "subject_full": " ".join(str(lesson.get("subject_full") or "").split()),
                                    "teacher": " ".join(str(lesson.get("teacher") or "").split()), "room": " ".join(str(lesson.get("room") or "").split()),
                                    "start": str(lesson.get("start") or "").strip(), "end": str(lesson.get("end") or "").strip(),
                                    "note": " ".join(str(lesson.get("note") or "").split()), "unsure": bool(lesson.get("unsure")), "_label": labels[wd]}
@@ -163,7 +239,8 @@ def _lessons(reading: dict) -> dict[tuple[int, int], dict]:
 
 def merge(first: dict, second: dict) -> dict:
     """One week from two readings. Lessons the readings disagree on keep the first reading and are flagged unsure."""
-    a, b = _lessons(first), _lessons(second)
+    meta_a, meta_b = {}, {}
+    a, b = _lessons(first, meta_a), _lessons(second, meta_b)
     days: dict[int, dict] = {}
     flagged = 0
     for key in sorted(set(a) | set(b)):
@@ -188,43 +265,84 @@ def merge(first: dict, second: dict) -> dict:
             flagged += 1
         day = days.setdefault(wd, {"weekday": wd, "day_label": lesson["_label"], "lessons": []})
         day["lessons"].append({k: v for k, v in lesson.items() if k != "_label"})
-    for day in days.values():
+    for wd in set(meta_a) | set(meta_b):      # days that have a date or a note but no lessons still count
+        days.setdefault(wd, {"weekday": wd, "day_label": DAYS_EN[wd], "lessons": []})
+    for wd, day in days.items():
+        one, two = meta_a.get(wd, {}), meta_b.get(wd, {})
+        day["date_label"] = one.get("date_label") or two.get("date_label") or ""
+        day["day_note"] = one.get("day_note") or two.get("day_note") or ""
         day["lessons"].sort(key=lambda l: l["period"])
     first_read = first if first.get("label") or first.get("grade") else second
     return {"grade": str(first_read.get("grade") or ""), "klass": str(first_read.get("klass") or ""), "label": str(first_read.get("label") or ""),
-            "days": [days[k] for k in sorted(days)], "unsure_count": flagged, "notes": str(first.get("notes") or "")[:300], "at": time.time()}
+            "days": [days[k] for k in sorted(days)], "unsure_count": flagged, "notes": str(first.get("notes") or "")[:300],
+            "week_label": str(first.get("week_label") or second.get("week_label") or "")[:120], "at": time.time()}
 
 
 # ---------------------------------------------------------------- showing it
+_DATE = re.compile(r"(\d{1,2})\s*[月/.\-]\s*(\d{1,2})")
+
+
+def parse_md(label: str) -> tuple[int, int] | None:
+    found = _DATE.search(unicodedata.normalize("NFKC", str(label or "")))
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def week_range(result: dict) -> str:
+    dates = [parse_md(d.get("date_label", "")) for d in result.get("days") or []]
+    dates = [d for d in dates if d]
+    return f"{dates[0][0]}/{dates[0][1]}–{dates[-1][0]}/{dates[-1][1]}" if dates else ""
+
+
+def day_for(result: dict, when: datetime) -> tuple[dict | None, bool]:
+    """(that day's entry, outdated). When the picture prints dates, the date decides, so last week's picture is never shown as today's."""
+    days = result.get("days") or []
+    dated = [(parse_md(d.get("date_label", "")), d) for d in days]
+    if any(md for md, _ in dated):
+        for md, d in dated:
+            if md == (when.month, when.day):
+                return d, False
+        return None, True
+    return next((d for d in days if d["weekday"] == when.weekday()), None), False
+
+
+def _shown(day: dict) -> list[dict]:
+    """The day's lessons without the empty periods at the end (a day that stops after period 3 shows three lessons)."""
+    lessons = list(day.get("lessons") or [])
+    while lessons and not lessons[-1].get("subject"):
+        lessons.pop()
+    return lessons
+
+
 def lesson_line(lesson: dict) -> str:
     times = lesson.get("start") or ""
     if times and lesson.get("end"):
         times += f"–{lesson['end']}"
-    subject = lesson.get("subject") or "—"
-    bits = [f"`{lesson['period']}`" + (f" {times}" if times else ""), f"**{subject}**" if lesson.get("subject") else "—"]
+    subject = lesson.get("subject") or ""
+    full = lesson.get("subject_full") or ""
+    name = (f"**{subject}**" + (f" ({full})" if full and _norm(full) != _norm(subject) else "")) if subject else "—"
     extra = " · ".join(x for x in (lesson.get("teacher"), lesson.get("room"), lesson.get("note")) if x)
-    text = " ".join(bits) + (f" · {extra}" if extra else "")
+    text = f"`{lesson['period']}`" + (f" {times}" if times else "") + f" {name}" + (f" · {extra}" if extra else "")
     if lesson.get("unsure"):
         text += f" {UNSURE}"
     return text
 
 
-def day_lines(result: dict, weekday: int) -> list[str]:
-    for day in result.get("days") or []:
-        if day["weekday"] == weekday:
-            return [lesson_line(l) for l in day["lessons"]]
-    return []
+def _day_block(day: dict) -> str:
+    lines = [lesson_line(l) for l in _shown(day)]
+    if day.get("day_note"):
+        lines.insert(0, f"📌 {day['day_note']}")
+    return "\n".join(lines) if lines else "No lessons."
 
 
 def day_text(result: dict, weekday: int) -> str:
-    lines = day_lines(result, weekday)
-    return "\n".join(lines) if lines else "No lessons."
+    day = next((d for d in result.get("days") or [] if d["weekday"] == weekday), None)
+    return _day_block(day) if day else "No lessons."
 
 
 def week_text(result: dict) -> str:
     out = []
     for day in result.get("days") or []:
-        out.append(f"{DAYS_EN[day['weekday']]}:\n" + "\n".join("  " + lesson_line(l).replace("`", "") for l in day["lessons"]))
+        out.append(f"{DAYS_EN[day['weekday']]} {day.get('date_label', '')}:\n" + "\n".join("  " + l.replace("`", "") for l in _day_block(day).split("\n")))
     return "\n".join(out) or "No lessons found."
 
 
@@ -233,10 +351,10 @@ def _title(result: dict) -> str:
 
 
 def embed_week(result: dict, source: str = "") -> discord.Embed:
-    e = discord.Embed(title=f"{EMOJI} Timetable · {_title(result)}", color=0xF2B33D)
+    e = discord.Embed(title=f"{EMOJI} Timetable · {_title(result)}", description=result.get("week_label") or None, color=0xF2B33D)
     for day in result.get("days") or []:
-        value = "\n".join(lesson_line(l) for l in day["lessons"]) or "No lessons."
-        e.add_field(name=DAYS_EN[day["weekday"]], value=value[:1020], inline=False)
+        name = DAYS_EN[day["weekday"]] + (f" · {day['date_label']}" if day.get("date_label") else "")
+        e.add_field(name=name[:250], value=_day_block(day)[:1020], inline=False)
     foot = []
     if result.get("unsure_count"):
         foot.append(f"{UNSURE} = I wasn't sure about {result['unsure_count']} lesson(s), please check the picture")
@@ -247,10 +365,17 @@ def embed_week(result: dict, source: str = "") -> discord.Embed:
 
 
 def embed_day(result: dict, when: datetime, heading: str = "Today") -> discord.Embed:
-    lines = day_lines(result, when.weekday())
-    e = discord.Embed(title=f"{EMOJI} {heading} · {when.strftime('%A %d %B')}", description="\n".join(lines) or "No lessons. Enjoy!", color=0xF2B33D)
+    day, outdated = day_for(result, when)
+    title = f"{EMOJI} {heading} · {when.strftime('%A %d %B')}"
+    if outdated:
+        e = discord.Embed(title=title, color=0xF2B33D, description=(
+            f"The timetable picture I have is for {week_range(result)} ({result.get('week_label') or 'another week'}), "
+            "so I can't tell today's lessons from it. Post this week's picture in the timetable channel."))
+        e.set_footer(text=_title(result))
+        return e
+    e = discord.Embed(title=title, description=_day_block(day) if day else "No lessons. Enjoy!", color=0xF2B33D)
     foot = [_title(result)]
-    if any(l.get("unsure") for d in result.get("days") or [] if d["weekday"] == when.weekday() for l in d["lessons"]):
+    if day and any(l.get("unsure") for l in _shown(day)):
         foot.append(f"{UNSURE} = not sure about this one, check the picture")
     e.set_footer(text=" · ".join(foot))
     return e
@@ -258,9 +383,11 @@ def embed_day(result: dict, when: datetime, heading: str = "Today") -> discord.E
 
 # ---------------------------------------------------------------- the feature
 class Timetable:
-    def __init__(self, bot: discord.Client, collection, voice_provider, channel_id: int, post_channel_id: int, post_hour: int, allowed):
+    def __init__(self, bot: discord.Client, collection, voice_provider, channel_id: int, post_channel_id: int, post_hour: int, allowed,
+                 understanding_channel_id: int = 0):
         self.bot, self.db, self._voice_provider = bot, collection, voice_provider
         self.channel_id, self.post_channel_id, self.post_hour = channel_id, post_channel_id, post_hour
+        self.understanding_channel_id = understanding_channel_id or channel_id   # where July writes what he understood
         self._allowed = allowed
         self.settings: dict = {}
         self.scans: dict[str, dict] = {}          # "<message id>:<index>" -> scan document, newest first when listed
@@ -384,19 +511,29 @@ class Timetable:
         who = f"grade '{entry.get('grade', '')}' class '{entry.get('klass', '')}' (heading: '{entry.get('label', '')}')"
         where = await self.voice.vision_json(
             [types.Part.from_bytes(data=full, mime_type=mime),
-             f"Find the timetable of {who}. Return found=true and box_2d = [ymin, xmin, ymax, xmax] on a 0-1000 scale: the smallest rectangle that "
-             "contains ALL of that class's lessons for the whole week AND the header cells needed to read them (weekday labels, period numbers, period times). "
-             "If its week is split over several places, one rectangle covering them all. Also say in one sentence how its cells are arranged."],
+             f"Find the timetable of {who}. Return found=true and two boxes, each [ymin, xmin, ymax, xmax] on a 0-1000 scale. "
+             "data_box: the smallest rectangle holding ONLY that class's lessons for the whole week (if the class is a row, just that one row across all weekdays; "
+             "if it is a column, just that column), without any other class. header_box: the smallest rectangle holding the header cells needed to read them "
+             "(weekday names, dates, period numbers, period times, and any note printed under a weekday); leave it empty if the headers are inside data_box. "
+             "Also say in one sentence how the table is laid out."],
             LOCATE_SCHEMA, SYSTEM)
-        box = valid_box(where.get("box_2d")) if where.get("found") else None
-        crop, _ = await asyncio.to_thread(prepare, data, box) if box else (full, mime)
+        data_box = valid_box(where.get("data_box")) if where.get("found") else None
+        head_box = valid_box(where.get("header_box"))
+        if data_box:
+            crop, _ = await asyncio.to_thread(compose, data, head_box, data_box)
+        else:
+            crop = full
         arrangement = str(where.get("layout") or "")[:200]
         rules = (f"Transcribe the timetable of {who} for the WHOLE week. {('Layout: ' + arrangement + '. ') if arrangement else ''}"
-                 "The first picture is the whole page for context; the second is that class's area, enlarged. Read the cells of this class only. "
-                 "For every weekday that has lessons give day_label (as printed) and weekday (0 = Monday ... 6 = Sunday). For every period row give period (the number), "
-                 "start and end times if printed (else empty), subject exactly as printed, teacher and room if printed (else empty), and note for anything else in the cell. "
-                 "An empty cell is a lesson with an empty subject. A lesson that spans several periods is repeated for each period with note 'continues'. "
-                 "Set unsure=true on anything hard to read. ")
+                 "The first picture is the whole page for context. The second picture is cut out for you: the header cells (weekdays, dates, periods) with ONLY this class's cells under them. "
+                 "Read only this class's cells; never take cells from another class. For every weekday column give day_label (as printed), weekday (0 = Monday ... 6 = Sunday), "
+                 "date_label (the date printed for that day, e.g. '12月14日'), and day_note: any note printed for that day in the header that applies to this class or to everyone "
+                 "(for example a cleaning day or a parent meeting for this grade), but ignore notes that name only other grades. Also week_label: the title or week text printed at the top. "
+                 "For every period of every weekday give period (the number), start and end times if printed (else empty), subject exactly as printed, "
+                 "subject_full: the full name when the print is an abbreviation (for example 数 means 数学, 国 means 国語, 英 means 英語), otherwise empty, "
+                 "teacher and room if printed (else empty), and note for anything else in the cell. A blank cell is a lesson with an empty subject. "
+                 "A day with no lessons at all (every cell blank or greyed out) still gets its day entry with its date_label and day_note. "
+                 "A lesson that spans several periods is repeated for each period with note 'continues'. Set unsure=true on anything hard to read. ")
         parts = [types.Part.from_bytes(data=full, mime_type=mime), types.Part.from_bytes(data=crop, mime_type=mime)]
         first, second = await asyncio.gather(
             self.voice.vision_json(parts + [rules + "Go day by day: finish one weekday completely, then the next."], READ_SCHEMA, SYSTEM, temperature=0.0),
@@ -415,7 +552,16 @@ class Timetable:
             log.warning("Could not save a timetable reading (%s)", type(exc).__name__)
         return result
 
-    async def current(self, force: bool = False) -> tuple[dict, str]:
+    async def announce(self, result: dict, source: str):
+        """Write what July understood for the chosen class (its whole week) in the understanding channel, so it can be checked."""
+        try:
+            channel = self.bot.get_channel(self.understanding_channel_id) or await self.bot.fetch_channel(self.understanding_channel_id)
+            await channel.send(f"here is what i understood for {_title(result)}", embed=embed_week(result, source),
+                               allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as exc:
+            log.warning("Could not post the timetable in the understanding channel (HTTP %s); I need View Channel and Send Messages there", exc.status)
+
+    async def current(self, force: bool = False, announce: bool = True) -> tuple[dict, str]:
         """The week for the chosen grade and class, read if needed. Raises VisionError with a reason that can be shown."""
         target = self.target
         if target is None:
@@ -432,8 +578,13 @@ class Timetable:
                     raise VisionError("I haven't seen a timetable picture yet: post it in the timetable channel")
                 raise VisionError(f"I couldn't find {' '.join(target).strip()} in the latest picture. I can see: {', '.join(self.class_names()[:12])}")
             key, scan, entry = hits[0]
+            slot = _hash(class_key(entry.get("grade", ""), entry.get("klass", "")))
+            fresh = force or not scan.get("results", {}).get(slot)
             result = await self.read_class(key, scan, entry, force=force)
-        return result, f"from {scan.get('filename', 'the picture')}"
+        source = f"from {scan.get('filename', 'the picture')}"
+        if fresh and announce:
+            await self.announce(result, source)
+        return result, source
 
     async def set_class(self, grade: str, klass: str) -> str:
         grade, klass = " ".join(str(grade or "").split()), " ".join(str(klass or "").split())
@@ -480,7 +631,8 @@ class Timetable:
                                            mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             else:
                 result, source = await self.current(force=True)
-                await message.channel.send(f"scanned! here is the week for {_title(result)}", embed=embed_week(result, source), reference=message,
+                where = "" if self.understanding_channel_id == message.channel.id else f" in <#{self.understanding_channel_id}>"
+                await message.channel.send(f"scanned! i wrote the whole week for {_title(result)}{where}", reference=message,
                                            mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             try:
                 await message.add_reaction("🐒")
