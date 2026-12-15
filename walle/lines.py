@@ -1,7 +1,7 @@
 """Fallback reactions used when Gemini is unavailable. Same voice as walle/personality.md."""
 
 SUCCESS = [
-    "yay it work! me get banana now?",
+    "yay it work! me get honey now?",
     "all done! me did it! you see?",
     "finished! best job ever",
     "done! me very proud very very proud",
