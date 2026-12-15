@@ -182,7 +182,7 @@ class GeminiVoice:
             log.warning("All Gemini tiers failed")
             return None
 
-    async def vision_json(self, parts: list, schema: types.Schema, instruction: str, *, temperature: float = 0.0, max_tokens: int = 16000) -> dict:
+    async def vision_json(self, parts: list, schema: types.Schema, instruction: str, *, temperature: float = 0.0, max_tokens: int = 16000, timeout: float = 120) -> dict:
         """Read pictures and answer as JSON matching `schema` (no persona, no length cap). The strongest models are tried first.
 
         Raises VisionError with a readable reason when no model could answer.
@@ -202,7 +202,7 @@ class GeminiVoice:
                     config["media_resolution"] = types.MediaResolution.MEDIA_RESOLUTION_HIGH
                 try:
                     response = await asyncio.wait_for(
-                        self.client.aio.models.generate_content(model=model, contents=parts, config=types.GenerateContentConfig(**config)), timeout=150)
+                        self.client.aio.models.generate_content(model=model, contents=parts, config=types.GenerateContentConfig(**config)), timeout=timeout)
                     data = json.loads(response.text or "")
                 except errors.APIError as exc:
                     code = exc.code or 0
@@ -356,10 +356,23 @@ def strip_pose_lines(text: str) -> str:
     return "\n".join(lines).rstrip()
 
 
+_BULLET = re.compile(r"^[ \t]*[-*•]\s+", re.MULTILINE)
+
+
+def unbullet(text: str) -> str:
+    """Discord turns "- line" into a bullet dot. Short, casual replies (fewer than 3 bullet lines) get plain lines instead; real lists of 3 or more keep theirs."""
+    if "```" in text:
+        return text
+    found = _BULLET.findall(text)
+    if found and len(found) < 3:
+        return _BULLET.sub("", text)
+    return text
+
+
 def clean(text, max_chars: int = 400) -> str | None:
     if not text:
         return None
-    text = strip_scene(strip_pose_lines(_tidy(text.strip()).strip('"').strip())).strip()
+    text = unbullet(strip_scene(strip_pose_lines(_tidy(text.strip()).strip('"').strip()))).strip()
     if not text:
         return None
     for prefix in ("July:", "july:", "JULY:", "R2-B0:", "R2B0:", "r2-b0:", "UNIT-7:", "Unit-7:", "UNIT7:", "WALL-E:", "Wall-E:", "WALLE:"):

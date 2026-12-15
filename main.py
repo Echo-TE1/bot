@@ -342,7 +342,7 @@ async def walle_welcome(guild: discord.Guild):
 
     for _, channel in candidates[:3]:
         try:
-            e = discord.Embed(title="🐒 July online", description="july here. ready for jobs!", color=WALLE_YELLOW)
+            e = discord.Embed(title="🐻 July online", description="july here. ready for jobs!", color=WALLE_YELLOW)
             await channel.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
             return
         except discord.HTTPException:
@@ -547,8 +547,30 @@ def make_preview(data: bytes) -> bytes | None:
         return None
 
 
-async def submit_upload(user_id: int, attachment: discord.Attachment, access: str, kind: str, name: str | None = None) -> str:
-    """Validate and send one image to Roblox. Returns the display name. Raises ValueError for user errors."""
+def fingerprint(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+async def find_duplicate(digest: str, kind: str) -> dict | None:
+    """An earlier, still-wanted upload of exactly the same file as the same kind (a Decal and an Image of one picture are different assets).
+
+    Archived and rejected uploads don't count, so those can be uploaded again. Uploads from before fingerprints were kept can't be recognised.
+    """
+    row = await assets.find_one({"group_id": GROUP, "sha256": digest, "type": kind, "status": {"$nin": ["Archived", "Rejected"]}})
+    if row:
+        return {"name": row.get("name", "?"), "asset_id": row.get("asset_id")}
+    job = await jobs.find_one({"sha256": digest, "type": kind, "state": "pending"})
+    if job:
+        return {"name": job.get("name", "?"), "asset_id": None}
+    return None
+
+
+def duplicate_text(found: dict) -> str:
+    return f"“{found['name']}”" + (f" (asset ID {found['asset_id']})" if found.get("asset_id") else " (still processing)")
+
+
+async def submit_upload(user_id: int, attachment: discord.Attachment, access: str, kind: str, name: str | None = None, *, allow_duplicate: bool = False) -> str:
+    """Validate and send one image to Roblox. Returns the display name. Raises ValueError for user errors (including "already uploaded")."""
     audio = kind == "Audio"
     limit = MAX_AUDIO_BYTES if audio else MAX_UPLOAD_BYTES
     if not 0 < attachment.size <= limit:
@@ -561,6 +583,12 @@ async def submit_upload(user_id: int, attachment: discord.Attachment, access: st
     else:
         fmt = read_image(data)
         preview = make_preview(data)
+
+    digest = fingerprint(data)
+    if not allow_duplicate:
+        found = await find_duplicate(digest, kind)
+        if found:
+            raise ValueError(f"already uploaded as {duplicate_text(found)}. Say \"upload it again\" if you really want a second copy.")
 
     claim = f"upload:{attachment.id}:{kind}:{access}:{name or ''}"
     if not await claim_once(claim, 120):
@@ -611,7 +639,7 @@ async def submit_upload(user_id: int, attachment: discord.Attachment, access: st
         {"operation": operation},
         {"$setOnInsert": {
             "operation": operation, "name": name, "type": kind, "requested_access": access,
-            "state": "pending", "group_id": GROUP, "recipient": user_id, "log_message_id": log_id,
+            "state": "pending", "group_id": GROUP, "recipient": user_id, "log_message_id": log_id, "sha256": digest,
             **({"preview": preview} if preview else {}),
         }},
         upsert=True,
@@ -619,10 +647,15 @@ async def submit_upload(user_id: int, attachment: discord.Attachment, access: st
     return name
 
 
-async def upload(i: discord.Interaction, attachment: discord.Attachment, access: str, kind: str, name: str = ""):
+async def upload(i: discord.Interaction, attachment: discord.Attachment, access: str, kind: str, name: str = "", again: bool = False):
     if not await authorized(i):
         return
-    name = await submit_upload(i.user.id, attachment, access, kind, name or None)
+    try:
+        name = await submit_upload(i.user.id, attachment, access, kind, name or None, allow_duplicate=again)
+    except ValueError as exc:
+        text = str(exc)
+        await reply(i, "Not uploaded", text[0].upper() + text[1:] if text.startswith("already") else text, discord.Color.orange(), flavor="failure")
+        return
     await reply(
         i, "Upload submitted",
         f"**Name:** {name}\n**Requested access:** {access}\n**Status:** Processing\n"
@@ -662,6 +695,8 @@ async def check_operations():
                 archive_info = {**log_info, "asset_id": aid, "group_id": GROUP}
                 if job.get("preview"):
                     row["preview"] = job["preview"]
+                if job.get("sha256"):
+                    row["sha256"] = job["sha256"]
                 row["archive_message_id"] = await asset_log.post(**archive_info)
                 row["log_message_id"] = job.get("log_message_id")
                 await assets.update_one({"asset_id": aid}, {"$setOnInsert": row}, upsert=True)
@@ -876,13 +911,53 @@ async def chat_send(message: discord.Message, title: str, text: str, color=disco
         log.warning("Could not answer in the channel (HTTP %s)", exc.status)
 
 
-async def confirm_chat_upload(message: discord.Message, pictures: list, names: list, kind: str, access: str, notes: str = "") -> dict:
-    """Show what would be uploaded with an Upload button; nothing is sent to Roblox until an allowed user presses it."""
+async def preview_duplicates(pictures: list, kind: str) -> list[dict | None]:
+    """For each file: the earlier upload of exactly the same file, or None. Files are read one at a time and not kept, so ten big files never sit in memory together.
+
+    A repeat inside the same batch counts as a duplicate of the earlier file. A file that can't be read or is too big gets None (the upload itself reports that).
+    """
+    limit = MAX_AUDIO_BYTES if kind == "Audio" else MAX_UPLOAD_BYTES
+    seen: dict[str, str] = {}
+    found: list[dict | None] = []
+    for attachment in pictures:
+        if not 0 < attachment.size <= limit:
+            found.append(None)
+            continue
+        try:
+            digest = fingerprint(await attachment.read())
+            earlier = await find_duplicate(digest, kind)
+        except Exception:
+            log.warning("Could not check %s for duplicates", attachment.filename, exc_info=True)
+            found.append(None)
+            continue
+        if earlier is None and digest in seen:
+            earlier = {"name": seen[digest], "asset_id": None, "same_batch": True}
+        seen.setdefault(digest, attachment.filename.rsplit(".", 1)[0])
+        found.append(earlier)
+    return found
+
+
+async def confirm_chat_upload(message: discord.Message, pictures: list, names: list, kind: str, access: str, notes: str = "", again: bool = False) -> dict:
+    """Show what would be uploaded with an Upload button; nothing is sent to Roblox until an allowed user presses it.
+
+    Files that were already uploaded are flagged and skipped, unless `again` is set. If nothing would be uploaded, no button is shown.
+    """
+    dupes = [None] * len(pictures) if again else await preview_duplicates(pictures, kind)
+    fresh = [i for i, d in enumerate(dupes) if d is None]
+    word = "audio file" if kind == "Audio" else kind.lower()
+    if not fresh:
+        lines = [f"• {names[i]}: already uploaded as {duplicate_text(d)}" if not d.get("same_batch") else f"• {names[i]}: the same file as “{d['name']}” in this batch"
+                 for i, d in enumerate(dupes)]
+        await chat_send(message, "Already uploaded", "\n".join(lines) + "\nSay \"upload again\" if you want a second copy.", discord.Color.orange(), flavor="failure")
+        return {"ok": False, "final": True, "summary": "Nothing to upload: " + ("this file was" if len(pictures) == 1 else "all of these files were") +
+                " already uploaded before, and I told them. Say so in your own words and that \"upload again\" uploads a second copy anyway."}
+
     async def do() -> str:
         done, problems = [], []
-        for attachment, name in zip(pictures, names):
+        for index in fresh:
+            attachment, name = pictures[index], names[index]
             try:
-                done.append(await submit_upload(message.author.id, attachment, access, kind, name))
+                done.append(await submit_upload(message.author.id, attachment, access, kind, name, allow_duplicate=again))
             except ValueError as exc:
                 problems.append(f"{attachment.filename}: {exc}")
             except Exception:
@@ -894,17 +969,24 @@ async def confirm_chat_upload(message: discord.Message, pictures: list, names: l
             lines.append(f"**Requested access:** {access} · **Status:** Processing")
             lines.append("Updates will arrive in the log channels and by DM. The bot does not change access; set it in Creator Hub.")
         lines += [f"⚠️ {problem}" for problem in problems]
+        lines += [f"↩️ Skipped {pictures[i].filename}: already uploaded as {duplicate_text(d)}" for i, d in enumerate(dupes) if d is not None]
         return "\n".join(lines) or "❌ Nothing was uploaded."
 
-    embed = discord.Embed(
-        title=f"Upload {len(pictures)} {'audio file' if kind == 'Audio' else kind.lower()}{'s' if len(pictures) > 1 else ''}?",
-        description="\n".join(f"• {name}" for name in names) + f"\n\n**Requested access:** {access}" + (f"\n{notes}" if notes else ""),
-        color=discord.Color.orange(),
-    )
+    skipped = [i for i, d in enumerate(dupes) if d is not None]
+    body = "\n".join(f"• {names[i]}" for i in fresh) + f"\n\n**Requested access:** {access}"
+    if skipped:
+        body += "\n\n⚠️ **Skipped (already uploaded):**\n" + "\n".join(
+            f"• {names[i]} → {duplicate_text(dupes[i])}" if not dupes[i].get("same_batch") else f"• {names[i]} → same file as “{dupes[i]['name']}” in this batch" for i in skipped)
+        body += "\nSay \"upload again\" to include them."
+    if notes:
+        body += f"\n{notes}"
+    embed = discord.Embed(title=f"Upload {len(fresh)} {word}{'s' if len(fresh) > 1 else ''}?", description=body[:4000], color=discord.Color.orange())
     if kind != "Audio":
-        embed.set_image(url=pictures[0].url)
-    return await serveractions.ask(message, ALLOWED, "Ready to upload to Roblox. Press **Upload** to send it (nothing is sent until you do).",
-                                   do, embed=embed, label="Upload", style=discord.ButtonStyle.success, icon="📤")
+        embed.set_image(url=pictures[fresh[0]].url)
+    result = await serveractions.ask(message, ALLOWED, "Ready to upload to Roblox. Press **Upload** to send it (nothing is sent until you do).",
+                                     do, embed=embed, label="Upload", style=discord.ButtonStyle.success, icon="📤")
+    result["skipped"] = len(skipped)
+    return result
 
 
 async def chat_upload(message: discord.Message, request: chat_actions.UploadRequest):
@@ -926,7 +1008,7 @@ async def chat_upload(message: discord.Message, request: chat_actions.UploadRequ
         notes.append("You didn't say decal or image, so this is a decal. Say \"image\" next time if you want an image.")
     if len(files) > len(chosen):
         notes.append(f"I only take {chat_actions.MAX_FILES} files at a time; the rest were skipped.")
-    await confirm_chat_upload(message, chosen, names, kind, request.access, "\n".join(notes))
+    await confirm_chat_upload(message, chosen, names, kind, request.access, "\n".join(notes), again=request.again)
 
 
 def status_filter(status: str | None) -> dict:
@@ -1035,11 +1117,30 @@ async def walle_tool(message: discord.Message, name: str, args: dict, images: li
                 return {"ok": False, "summary": "No PNG or JPEG picture to upload. Ask them to send one (Roblox only takes PNG or JPEG)."}
         chosen = pictures[:chat_actions.MAX_FILES]
         names = chat_actions.numbered_names(chat_actions.clean_name(args.get("name"), "") or None, [a.filename for a in chosen])
+        given = [chat_actions.clean_name(str(n), "") for n in (args.get("names") or []) if isinstance(n, (str, int))]
+        if len(given) == len(chosen) and all(given):
+            names = given   # one name per picture, in the order they were sent
         notes = f"Only {chat_actions.MAX_FILES} pictures at a time, the rest were skipped." if len(pictures) > len(chosen) else ""
-        result = await confirm_chat_upload(message, chosen, names, kind, access, notes)
-        result["summary"] = (f"Nothing is uploaded yet: I posted a preview of the {kind} ({', '.join(names)}, {access}) with an Upload button. "
-                             "Tell them to press Upload to send it to Roblox.")
+        result = await confirm_chat_upload(message, chosen, names, kind, access, notes, again=bool(args.get("again")))
+        if not result.get("final"):
+            skipped = f" {result['skipped']} of them were already uploaded before, so the preview skips them (they say \"upload again\" for a second copy)." if result.get("skipped") else ""
+            result["summary"] = (f"Nothing is uploaded yet: I posted a preview of {len(chosen) - result.get('skipped', 0)} {kind}(s) ({', '.join(names)}, {access}) with an Upload button.{skipped} "
+                                 "Tell them to press Upload to send it to Roblox.")
         return result
+    if name == "list_pending_open_use":
+        rows, total, moderating = await pending_summary()
+        if not rows and not moderating:
+            return {"ok": True, "summary": "Nothing is waiting for Open Use: every approved asset they asked to be Open Use is ticked off."}
+        listing = "\n".join(f"- {r.get('name', '?')[:40]} | ID {r['asset_id']} | {r.get('type')} | https://create.roblox.com/store/asset/{r['asset_id']}" for r in rows)
+        return {"ok": True, "summary": f"{total} approved asset(s) wait for Open Use; {moderating} more are still in moderation.\n{listing}\n"
+                                       "Tell them which ones, with the links. Roblox's API can't switch Open Use on, so they must do it in Creator Hub (it can't be undone); "
+                                       "after that they can tell you to mark them as done."}
+    if name == "mark_open_use_done":
+        ids = [str(a) for a in (args.get("asset_ids") or []) if str(a).isdigit()]
+        if not ids and not args.get("all"):
+            return {"ok": False, "summary": "Which assets? Ask for the asset IDs, or whether to tick off everything that's pending."}
+        count = await mark_open_use_done(None if args.get("all") and not ids else ids)
+        return {"ok": count > 0, "summary": f"Ticked off {count} asset(s) as Open Use done." if count else "None of those were waiting (wrong ID, not approved yet, or already ticked off)."}
     if name == "list_assets":
         query: dict = {"group_id": GROUP, **status_filter(args.get("status"))}
         if args.get("kind") in ("Decal", "Image", "Audio"):
@@ -1158,25 +1259,25 @@ def everywhere(command):
 @tree.command(name="decals", description="Upload a group decal")
 @everywhere
 @app_commands.choices(access=ACCESS_CHOICES)
-@app_commands.describe(attachment="PNG or JPEG", access="Requested access", name="Name for the decal (default: the file name)")
-async def decals(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = ""):
-    await upload(i, attachment, access, "Decal", name)
+@app_commands.describe(attachment="PNG or JPEG", access="Requested access", name="Name for the decal (default: the file name)", again="Upload it even if this exact file was uploaded before")
+async def decals(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = "", again: bool = False):
+    await upload(i, attachment, access, "Decal", name, again)
 
 
 @tree.command(name="image", description="Upload a group image")
 @everywhere
 @app_commands.choices(access=ACCESS_CHOICES)
-@app_commands.describe(attachment="PNG or JPEG", access="Requested access", name="Name for the image (default: the file name)")
-async def image(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = ""):
-    await upload(i, attachment, access, "Image", name)
+@app_commands.describe(attachment="PNG or JPEG", access="Requested access", name="Name for the image (default: the file name)", again="Upload it even if this exact file was uploaded before")
+async def image(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = "", again: bool = False):
+    await upload(i, attachment, access, "Image", name, again)
 
 
 @tree.command(name="audio", description="Upload a group audio file")
 @everywhere
 @app_commands.choices(access=ACCESS_CHOICES)
-@app_commands.describe(attachment="MP3, OGG, WAV or FLAC (up to 20 MB, 7 minutes)", access="Requested access", name="Name for the audio (default: the file name)")
-async def audio(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = ""):
-    await upload(i, attachment, access, "Audio", name)
+@app_commands.describe(attachment="MP3, OGG, WAV or FLAC (up to 20 MB, 7 minutes)", access="Requested access", name="Name for the audio (default: the file name)", again="Upload it even if this exact file was uploaded before")
+async def audio(i: discord.Interaction, attachment: discord.Attachment, access: str, name: app_commands.Range[str, None, 50] = "", again: bool = False):
+    await upload(i, attachment, access, "Audio", name, again)
 
 
 @tree.command(name="banana", description="Make July harvest a banana from his tree, or see your banana collection")
@@ -1215,6 +1316,86 @@ async def list_assets(i: discord.Interaction, page: app_commands.Range[int, 1, 1
     else:
         embeds, files = [panel("Asset library", "No assets on this page.")], []
     await i.followup.send(embeds=embeds, files=files, ephemeral=True)
+
+
+PENDING_SHOWN = 15
+
+
+def pending_query() -> dict:
+    """Approved assets that were uploaded asking for Open Use and haven't been ticked off as done."""
+    return {"group_id": GROUP, "requested_access": "Open Use", "status": "Approved", "open_use_done": {"$ne": True}}
+
+
+async def pending_summary() -> tuple[list[dict], int, int]:
+    """(rows to show, total waiting, how many more are still in moderation and can't be switched yet)."""
+    total = await assets.count_documents(pending_query())
+    rows = await assets.find(pending_query()).sort("_id", 1).limit(PENDING_SHOWN).to_list(length=PENDING_SHOWN)
+    moderating = await assets.count_documents({"group_id": GROUP, "requested_access": "Open Use", "status": {"$nin": ["Approved", "Rejected", "Archived"]},
+                                               "open_use_done": {"$ne": True}})
+    return rows, total, moderating
+
+
+def pending_lines(rows: list[dict], total: int, moderating: int) -> str:
+    if not rows and not moderating:
+        return "Nothing is waiting. Every approved asset you asked to be Open Use is ticked off."
+    lines = [f"{n}. **{row.get('name', '?')[:40]}** · {row.get('type', '?')} · [open it](https://create.roblox.com/store/asset/{row['asset_id']}) · `{row['asset_id']}`"
+             for n, row in enumerate(rows, 1)]
+    if total > len(rows):
+        lines.append(f"…and {total - len(rows)} more.")
+    if rows:
+        lines.append("\nOpen each one in Creator Hub and switch on **Open Use** yourself (Roblox's API can't do it, and it can't be undone). Then tick them off here.")
+    if moderating:
+        lines.append(f"\n⏳ {moderating} more {'is' if moderating == 1 else 'are'} still in moderation and can't be switched yet.")
+    return "\n".join(lines)
+
+
+async def mark_open_use_done(asset_ids: list[str] | None) -> int:
+    """Tick off the given asset IDs (or every pending one when None). Returns how many were changed."""
+    query = pending_query()
+    if asset_ids is not None:
+        query["asset_id"] = {"$in": [str(a) for a in asset_ids]}
+    result = await assets.update_many(query, {"$set": {"open_use_done": True}})
+    return result.modified_count
+
+
+class PendingView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=300)
+
+    @discord.ui.button(label="Mark all as done", style=discord.ButtonStyle.success, emoji="✅")
+    async def done(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id not in ALLOWED:
+            await interaction.response.send_message("This isn't yours to press.", ephemeral=True)
+            return
+        self.stop()
+        count = await mark_open_use_done(None)
+        await interaction.response.edit_message(embed=panel("Open Use", f"Ticked off {count} asset{'s' if count != 1 else ''}."), view=None)
+
+
+@tree.command(name="pending", description="Assets waiting for you to switch on Open Use in Creator Hub")
+@everywhere
+@app_commands.choices(action=[app_commands.Choice(name="Show the list", value="list"), app_commands.Choice(name="Mark one as done", value="done"),
+                              app_commands.Choice(name="Mark all as done", value="all")])
+@app_commands.describe(action="Show the list (default) or tick assets off once you've switched them on", asset_id="The asset ID to tick off (for 'Mark one as done')")
+async def pending(i: discord.Interaction, action: str = "list", asset_id: str = ""):
+    if not await authorized(i):
+        return
+    if action == "done":
+        ids = re.findall(r"\d{5,}", asset_id)
+        if not ids:
+            await reply(i, "Open Use", "Give me the asset ID to tick off.", discord.Color.orange())
+            return
+        count = await mark_open_use_done(ids)
+        await reply(i, "Open Use", f"Ticked off {count} asset{'s' if count != 1 else ''}." if count else "None of those were waiting (wrong ID, not approved yet, or already ticked off).",
+                    discord.Color.green() if count else discord.Color.orange())
+        return
+    if action == "all":
+        count = await mark_open_use_done(None)
+        await reply(i, "Open Use", f"Ticked off {count} asset{'s' if count != 1 else ''}.", discord.Color.green())
+        return
+    rows, total, moderating = await pending_summary()
+    await i.followup.send(embed=panel(f"Waiting for Open Use ({total})", pending_lines(rows, total, moderating), discord.Color.orange()),
+                          view=PendingView() if rows else discord.utils.MISSING, ephemeral=True)
 
 
 @tree.command(name="view", description="View a tracked asset")

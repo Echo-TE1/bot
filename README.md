@@ -47,7 +47,7 @@ Only the two user IDs in `ALLOWED` (in `main.py`) can use commands. The bot neve
 | `/server` | Find a public Roblox server for a game (name, Place ID or link). Shows players, FPS and a join link. Roblox doesn't publish server regions, so location is always shown as unknown and the region option can't filter. |
 | `/time` | Time in any timezone (`tokyo`, `Europe/London`, `PST`, `UTC+9`) |
 
-The AI's character is **July** (a tiny monkey in a suit: silly, loyal and eager to help), defined in `walle/personality.md`. Edit that file or set `WALLE_PERSONALITY` to change it.
+The AI's character is **July** (a tiny baby bear in a suit: silly, loyal and eager to help), defined in `walle/personality.md`. Edit that file or set `WALLE_PERSONALITY` to change it.
 
 - **Themed command replies.** When a command succeeds or fails (uploads, edits, `/server`, errors, moderation results), the reply ends with a short, varied in-character line. If Gemini is off or busy, a random line from `walle/lines.py` is used instead, so replies stay on theme.
 - **Live bot data.** July can see real numbers from the bot's database when you chat or use `/ask`: assets uploaded, approved, rejected and awaiting moderation, uploads still processing, failed uploads, this month's upload usage and the most recent uploads. Ask things like "how many assets have you uploaded?" or "what's still uploading?".
@@ -234,7 +234,7 @@ Setup in the Discord Developer Portal (your application):
 
 Messages the owner posts in channel `WALLE_INSTRUCTIONS_CHANNEL_ID` are standing instructions July keeps in mind in every chat. He reads the channel himself (the newest 100 messages on start, every 10 minutes and after a reconnect) and follows new, edited and deleted messages live, so nothing is stored in MongoDB. Delete a message and the instruction is forgotten; edit it and it changes.
 
-- A saved message gets a 🐒 reaction. If it can't be saved (empty, over 1000 characters, or the 40-instruction / 6000-character memory is full) July replies in the channel with `save failed: ...`.
+- A saved message gets a 🐻 reaction. If it can't be saved (empty, over 1000 characters, or the 40-instruction / 6000-character memory is full) July replies in the channel with `save failed: ...`.
 - Needs View Channel, Read Message History, Add Reactions and Send Messages in that channel, and the Message Content intent.
 - Only the allowed users' messages count. Instructions apply to the owner's chats and to the alt while its owner access is on.
 
@@ -275,3 +275,25 @@ Accuracy comes from several steps, not one look: he lists every grade/class in t
 - A scan that fails says so in the channel with the reason. Owner account only.
 
 Every time a class is read fresh (after `/timetable set`, a new picture or a rescan) July writes that class's whole week in the understanding channel (`WALLE_TIMETABLE_UNDERSTANDING_CHANNEL_ID`, default: the timetable channel itself), so you can check what he understood against the picture.
+
+### Web search and link reading
+
+July can look things up: `web_search` finds current facts (news, prices, releases, who holds a role now) and `read_link` opens a page (paste a link and ask about it). Each is a separate Gemini request with only Google Search or URL context switched on, so it never runs into Gemini's limits on mixing built-in tools with function calling, and a failing search pauses only web use on that model, never his chat. Web text is treated as untrusted data. Only the owner account (and the alt while its access is on) has these tools. Free-tier search has its own small quota; when it runs out July says so instead of guessing.
+
+### Batch uploads and duplicate protection
+
+Attach up to 10 pictures (or audio files) and ask July to upload them, with one name for all ("rose" becomes rose 1, rose 2, ...) or one name per picture. One **Upload** button covers the batch. Each file gets a SHA-256 fingerprint saved with its upload; a file that was already uploaded as the same kind (a Decal and an Image of one picture count separately) is flagged in the preview and skipped, also within the same batch. Say "upload again" (or use `again:True` on `/image`, `/decals`, `/audio`) to upload it anyway. Uploads from before this feature have no fingerprint and can't be recognised; archived and rejected uploads don't count as duplicates.
+
+### /pending
+
+Roblox's API can't switch on Open Use, so `/pending` lists the approved assets you asked for as Open Use that are still waiting, with a link to each (Creator Hub) and the count still in moderation. After switching them on yourself, tick them off with **Mark all as done** or `/pending Mark one as done <asset id>`. July does the same from chat ("what's pending?", "I did the rose one"). Ticking is bookkeeping only: it can't check Roblox.
+
+### Timetable pictures, accuracy and rescan
+
+- **Pictures:** the daily post, `/timetable show`, the week after a rescan and July's answers come with a picture: a card for the day (a coloured row per lesson with period, subject, times and notes) or a colour-coded week grid with today highlighted. They're drawn with Pillow and the bundled Noto Sans JP font in `fonts/` (OFL licensed, see `fonts/LICENSE-NotoSansCJK.txt`), because the server has no Japanese fonts. A day without lessons or a picture of another week is sent as text only.
+- **Accuracy:** the box for your class now includes the printed class label; if the row July found is labelled as another class he looks again, and a reading whose printed row label isn't your class is repeated with a wider crop. If it still doesn't match, the timetable carries a warning to compare it with the picture. Lessons the two readings disagree on get a third look at just those cells; what is still unclear keeps its question mark.
+- **Rescan:** `/timetable rescan` and "rescan my timetable" return at once and post the fresh week when it's done (about a minute); the old timetable keeps working meanwhile and a second rescan is refused until the first finishes.
+
+### Mascot
+
+July is a baby bear in a tiny suit (🐻). Short replies never get bullet dots: dashes are only kept for real lists of 3 or more.

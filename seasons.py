@@ -101,7 +101,7 @@ EVENTS: list[Event] = [
     Event("golden_week", "Golden Week", "🎏", (4, 29), (5, 5),
           "It is Golden Week in Japan, a run of holidays with carp streamers.",
           ("golden week banana for a holiday", "a carp streamer is flying over this one"),
-          ("golden week! no rest for the monkey but holiday is fun",)),
+          ("golden week! no rest for the little bear but holiday is fun",)),
     Event("eid_al_adha", "Eid al-Adha", "🌙", "eid_adha", None,
           "It is Eid al-Adha. Be warm and respectful, a simple Eid greeting fits.",
           (), ("eid mubarak boss! wishing you a happy eid",), before=1, after=2),

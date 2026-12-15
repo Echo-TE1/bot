@@ -8,8 +8,10 @@ Accuracy matters more than speed here, so reading a class takes several steps:
   1. inventory: list every grade/class block in the picture (also used to check what /timetable set accepts);
   2. locate: find the box around the chosen class, with its day and period headers;
   3. crop that box and enlarge it, so small print is big;
-  4. read the cropped box twice, walking the table in two different orders;
-  5. merge: where the two readings disagree, July keeps one and marks the lesson with a question mark.
+  4. read the cropped box twice at the same time, walking the table in two different orders, and check that the class label
+     printed on the row really is the chosen class (if not: look again with a wider crop, and warn if it still doesn't match);
+  5. merge: where the two readings disagree, a third look at only those cells decides; what it can't settle gets a question mark.
+Reading happens in the background (see start_rescan), so a rescan never keeps July from answering.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ import discord
 from google.genai import types
 from pymongo.errors import DuplicateKeyError
 
+from . import timetable_image as ti
 from .config import OWNER_TZ
 from .gemini import VisionError
 
@@ -37,6 +40,7 @@ SCAN_HISTORY = 25
 POST_WINDOW_HOURS = 3        # the daily post is skipped if the bot only wakes up this long after the post time
 EMOJI = "📚"
 UNSURE = "❓"
+UNVERIFIED = "⚠️ i couldn't confirm this is the right class row, please compare with the picture"
 
 DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 _DAY_WORDS = {
@@ -60,16 +64,19 @@ INVENTORY_SCHEMA = _obj(
     layout=types.Schema(type=_S),
 )
 _BOX = types.Schema(type=_A, items=types.Schema(type=_I))
-LOCATE_SCHEMA = _obj(found=types.Schema(type=_B), data_box=_BOX, header_box=_BOX, layout=types.Schema(type=_S))
+LOCATE_SCHEMA = _obj(found=types.Schema(type=_B), data_box=_BOX, header_box=_BOX, layout=types.Schema(type=_S), label_seen=types.Schema(type=_S))
 _LESSON = _obj(period=types.Schema(type=_I), start=types.Schema(type=_S), end=types.Schema(type=_S), subject=types.Schema(type=_S),
                subject_full=types.Schema(type=_S), teacher=types.Schema(type=_S), room=types.Schema(type=_S), note=types.Schema(type=_S), unsure=types.Schema(type=_B))
 READ_SCHEMA = _obj(
-    grade=types.Schema(type=_S), klass=types.Schema(type=_S), label=types.Schema(type=_S),
+    grade=types.Schema(type=_S), klass=types.Schema(type=_S), label=types.Schema(type=_S), row_label=types.Schema(type=_S),
     week_label=types.Schema(type=_S),
     days=types.Schema(type=_A, items=_obj(weekday=types.Schema(type=_I), day_label=types.Schema(type=_S), date_label=types.Schema(type=_S),
                                           day_note=types.Schema(type=_S), lessons=types.Schema(type=_A, items=_LESSON))),
     notes=types.Schema(type=_S),
 )
+
+ARBITER_SCHEMA = _obj(cells=types.Schema(type=_A, items=_obj(weekday=types.Schema(type=_I), period=types.Schema(type=_I), subject=types.Schema(type=_S),
+                                                             subject_full=types.Schema(type=_S), confident=types.Schema(type=_B))))
 
 SYSTEM = ("You read school timetable pictures with great care. Copy text exactly as it is printed, in its original language and spelling: "
           "never translate, correct, shorten or guess. If something is unreadable, mark it unsure instead of inventing it. "
@@ -105,6 +112,37 @@ def _weekday(label: str, given) -> int | None:
 
 def class_key(grade: str, klass: str) -> str:
     return f"{_part(grade)}|{_part(klass)}"
+
+
+def _tokens(text) -> list[str]:
+    """'2年3組', '2-3', 'Grade 2 Class 3' and '二年三組' all become ['2', '3']."""
+    s = unicodedata.normalize("NFKC", str(text or "")).lower().translate(_KANJI_DIGITS)
+    s = re.sub(r"年生|年|組|班|クラス|grade|class|year|form|[-‐/・]", " ", s)
+    return re.findall(r"\d+|[^\W\d_]+", s)
+
+
+def label_matches(seen, entry: dict) -> bool:
+    """Is the class name printed on the row (`seen`) the chosen class? Nothing printed or nothing to compare counts as a match (can't tell)."""
+    got = _tokens(seen)
+    grade, klass = _tokens(entry.get("grade", "")), _tokens(entry.get("klass", ""))
+    if not got or not (grade or klass):
+        return True
+    it = iter(got)
+    if all(token in it for token in grade + klass):
+        return True
+    return got == klass or got == grade      # some tables print the grade and the class in separate cells
+
+
+def expand_box(box, factor: float = 1.3) -> list[int]:
+    """The box widened to take in the rows (or columns) just above and below it, so a row picked one off is still inside."""
+    ymin, xmin, ymax, xmax = box
+    if xmax - xmin >= ymax - ymin:        # a row: grow upwards and downwards
+        pad = (ymax - ymin) * factor
+        ymin, ymax = ymin - pad, ymax + pad
+    else:                                  # a column: grow left and right
+        pad = (xmax - xmin) * factor
+        xmin, xmax = xmin - pad, xmax + pad
+    return [int(max(0, ymin)), int(max(0, xmin)), int(min(1000, ymax)), int(min(1000, xmax))]
 
 
 def _hash(key: str) -> str:
@@ -356,6 +394,8 @@ def embed_week(result: dict, source: str = "") -> discord.Embed:
         name = DAYS_EN[day["weekday"]] + (f" · {day['date_label']}" if day.get("date_label") else "")
         e.add_field(name=name[:250], value=_day_block(day)[:1020], inline=False)
     foot = []
+    if result.get("verified") is False:
+        foot.append(UNVERIFIED)
     if result.get("unsure_count"):
         foot.append(f"{UNSURE} = I wasn't sure about {result['unsure_count']} lesson(s), please check the picture")
     if source:
@@ -375,10 +415,35 @@ def embed_day(result: dict, when: datetime, heading: str = "Today") -> discord.E
         return e
     e = discord.Embed(title=title, description=_day_block(day) if day else "No lessons. Enjoy!", color=0xF2B33D)
     foot = [_title(result)]
+    if result.get("verified") is False:
+        foot.append(UNVERIFIED)
     if day and any(l.get("unsure") for l in _shown(day)):
         foot.append(f"{UNSURE} = not sure about this one, check the picture")
     e.set_footer(text=" · ".join(foot))
     return e
+
+
+async def pictured(embed: discord.Embed, result: dict, when: datetime | None = None) -> dict:
+    """Keyword arguments for send(): the embed with a picture attached, a card for the day `when` or the whole week when it is None.
+
+    A day card isn't drawn for a picture of another week or for a day without lessons, and nothing is attached when the font is missing.
+    """
+    png, name = None, "timetable.png"
+    try:
+        if when is None:
+            png, name = await asyncio.to_thread(ti.render_week, result, datetime.now(OWNER_TZ).weekday()), "timetable-week.png"
+        else:
+            day, outdated = day_for(result, when)
+            if day is not None and not outdated and _shown(day):
+                heading = f"{DAYS_EN[day['weekday']]}" + (f" · {day['date_label']}" if day.get("date_label") else f" · {when.strftime('%d %B')}")
+                png, name = await asyncio.to_thread(ti.render_day, result, day, heading), f"timetable-{DAYS_EN[day['weekday']].lower()}.png"
+    except Exception:
+        log.warning("Could not draw the timetable picture", exc_info=True)
+        png = None
+    if not png:
+        return {"embed": embed}
+    embed.set_image(url=f"attachment://{name}")
+    return {"embed": embed, "files": [discord.File(io.BytesIO(png), filename=name)]}
 
 
 # ---------------------------------------------------------------- the feature
@@ -393,6 +458,7 @@ class Timetable:
         self.scans: dict[str, dict] = {}          # "<message id>:<index>" -> scan document, newest first when listed
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
+        self._rescan_task: asyncio.Task | None = None
 
     @property
     def voice(self):
@@ -500,8 +566,78 @@ class Timetable:
             log.warning("Could not save the timetable scan (%s)", type(exc).__name__)
         return key
 
+    async def _locate(self, full: bytes, mime: str, who: str, entry: dict) -> dict:
+        """Find the class's boxes. If the label printed on the row it picked isn't the class, ask again once, saying what went wrong."""
+        hint = ""
+        where: dict = {}
+        for _ in range(2):
+            where = await self.voice.vision_json(
+                [types.Part.from_bytes(data=full, mime_type=mime),
+                 f"Find the timetable of {who}. Return found=true and two boxes, each [ymin, xmin, ymax, xmax] on a 0-1000 scale. "
+                 "data_box: the smallest rectangle holding ONLY that class's lessons for the whole week, INCLUDING the label cell at the start of that row "
+                 "(or the heading cell at the top of that column) where the class name is printed, so the name is inside the box. If the class is a row, just that one row "
+                 "across all weekdays; if it is a column, just that column; never any other class. "
+                 "label_seen: the class name exactly as printed in that label or heading cell. "
+                 "header_box: the smallest rectangle holding the header cells needed to read the lessons "
+                 "(weekday names, dates, period numbers, period times, and any note printed under a weekday); leave it empty if the headers are inside data_box. "
+                 "Also say in one sentence how the table is laid out." + hint],
+                LOCATE_SCHEMA, SYSTEM, max_tokens=2500, timeout=75)
+            seen = str(where.get("label_seen") or "")
+            if not where.get("found") or label_matches(seen, entry):
+                return where
+            hint = f" Your previous answer was the row labelled '{seen}', which is a different class. Look again and return the row of {who}."
+            log.info("Timetable locate picked '%s' instead of the chosen class; asking again", seen)
+        return where
+
+    async def _two_readings(self, full: bytes, mime: str, crop: bytes, rules: str) -> tuple[dict, dict]:
+        """Two independent readings of the cut-out, done at the same time (the slow part, so never one after the other)."""
+        parts = [types.Part.from_bytes(data=full, mime_type=mime), types.Part.from_bytes(data=crop, mime_type=mime)]
+        return tuple(await asyncio.gather(
+            self.voice.vision_json(parts + [rules + "Go day by day: finish one weekday completely, then the next."], READ_SCHEMA, SYSTEM, temperature=0.0, max_tokens=12000, timeout=120),
+            self.voice.vision_json(parts + [rules + "Go period by period: read period 1 across all weekdays, then period 2, and so on, then sort the result into days."],
+                                   READ_SCHEMA, SYSTEM, temperature=0.3, max_tokens=12000, timeout=120)))
+
+    async def _arbitrate(self, result: dict, full: bytes, mime: str, crop: bytes, who: str):
+        """A third look at only the cells the two readings disagree on. What it is confident about is settled, the rest keeps its question mark."""
+        cells = []
+        for day in result["days"]:
+            for lesson in day["lessons"]:
+                alt = str(lesson.get("alt") or "")
+                if lesson.get("unsure") and alt and ":" not in alt:
+                    other = "" if alt.startswith("only seen") else alt
+                    cells.append((day, lesson, lesson.get("subject") or "", other))
+        if not cells or len(cells) > 24:
+            return
+        listing = "\n".join(f"- {DAYS_EN[d['weekday']]} {d.get('date_label') or ''} period {l['period']}: reading A says '{a}', reading B says '{b or '(empty)'}'" for d, l, a, b in cells)
+        try:
+            answer = await self.voice.vision_json(
+                [types.Part.from_bytes(data=full, mime_type=mime), types.Part.from_bytes(data=crop, mime_type=mime),
+                 f"This is the timetable of {who}. Two earlier readings disagree on the cells below. Look at the second picture very carefully, zoom in on each cell, "
+                 "and tell me what is really printed there (subject exactly as printed, subject_full when it is an abbreviation, empty if the cell is blank). "
+                 "Set confident=false if you still can't tell.\n" + listing],
+                ARBITER_SCHEMA, SYSTEM, max_tokens=4000, timeout=90)
+        except VisionError as exc:
+            log.warning("Timetable arbitration skipped: %s", exc)
+            return
+        by_cell = {(int(c.get("weekday", -1)), int(c.get("period", -1))): c for c in answer.get("cells") or [] if isinstance(c, dict)}
+        settled = 0
+        for day, lesson, a, b in cells:
+            verdict = by_cell.get((day["weekday"], lesson["period"]))
+            if not verdict or not verdict.get("confident"):
+                continue
+            said = str(verdict.get("subject") or "").strip()
+            if _norm(said) in (_norm(a), _norm(b)):
+                lesson["subject"] = said
+                if verdict.get("subject_full") and not lesson.get("subject_full"):
+                    lesson["subject_full"] = str(verdict["subject_full"]).strip()
+                lesson["unsure"] = False
+                lesson.pop("alt", None)
+                settled += 1
+        result["unsure_count"] = sum(1 for d in result["days"] for l in d["lessons"] if l.get("unsure"))
+        log.info("Timetable arbitration settled %s of %s disputed lessons", settled, len(cells))
+
     async def read_class(self, key: str, scan: dict, entry: dict, force: bool = False) -> dict:
-        """Steps 2 to 5 for one class: locate, crop, read twice, merge. Cached after the first time."""
+        """Steps 2 to 5 for one class: locate, crop, read twice, check the row label, settle disagreements. Cached after the first time."""
         slot = _hash(class_key(entry.get("grade", ""), entry.get("klass", "")))
         if not force and scan.get("results", {}).get(slot):
             return scan["results"][slot]
@@ -509,24 +645,15 @@ class Timetable:
         full, mime = await asyncio.to_thread(prepare, data)
         label = entry.get("label") or f"grade {entry.get('grade', '')} class {entry.get('klass', '')}".strip()
         who = f"grade '{entry.get('grade', '')}' class '{entry.get('klass', '')}' (heading: '{entry.get('label', '')}')"
-        where = await self.voice.vision_json(
-            [types.Part.from_bytes(data=full, mime_type=mime),
-             f"Find the timetable of {who}. Return found=true and two boxes, each [ymin, xmin, ymax, xmax] on a 0-1000 scale. "
-             "data_box: the smallest rectangle holding ONLY that class's lessons for the whole week (if the class is a row, just that one row across all weekdays; "
-             "if it is a column, just that column), without any other class. header_box: the smallest rectangle holding the header cells needed to read them "
-             "(weekday names, dates, period numbers, period times, and any note printed under a weekday); leave it empty if the headers are inside data_box. "
-             "Also say in one sentence how the table is laid out."],
-            LOCATE_SCHEMA, SYSTEM)
+        where = await self._locate(full, mime, who, entry)
         data_box = valid_box(where.get("data_box")) if where.get("found") else None
         head_box = valid_box(where.get("header_box"))
-        if data_box:
-            crop, _ = await asyncio.to_thread(compose, data, head_box, data_box)
-        else:
-            crop = full
+        crop = (await asyncio.to_thread(compose, data, head_box, data_box))[0] if data_box else full
         arrangement = str(where.get("layout") or "")[:200]
         rules = (f"Transcribe the timetable of {who} for the WHOLE week. {('Layout: ' + arrangement + '. ') if arrangement else ''}"
                  "The first picture is the whole page for context. The second picture is cut out for you: the header cells (weekdays, dates, periods) with ONLY this class's cells under them. "
-                 "Read only this class's cells; never take cells from another class. For every weekday column give day_label (as printed), weekday (0 = Monday ... 6 = Sunday), "
+                 "Read only this class's cells; never take cells from another class. Also give row_label: the class name exactly as printed in the label or heading cell of the row "
+                 "(or column) you transcribed. For every weekday column give day_label (as printed), weekday (0 = Monday ... 6 = Sunday), "
                  "date_label (the date printed for that day, e.g. '12月14日'), and day_note: any note printed for that day in the header that applies to this class or to everyone "
                  "(for example a cleaning day or a parent meeting for this grade), but ignore notes that name only other grades. Also week_label: the title or week text printed at the top. "
                  "For every period of every weekday give period (the number), start and end times if printed (else empty), subject exactly as printed, "
@@ -534,15 +661,29 @@ class Timetable:
                  "teacher and room if printed (else empty), and note for anything else in the cell. A blank cell is a lesson with an empty subject. "
                  "A day with no lessons at all (every cell blank or greyed out) still gets its day entry with its date_label and day_note. "
                  "A lesson that spans several periods is repeated for each period with note 'continues'. Set unsure=true on anything hard to read. ")
-        parts = [types.Part.from_bytes(data=full, mime_type=mime), types.Part.from_bytes(data=crop, mime_type=mime)]
-        first, second = await asyncio.gather(
-            self.voice.vision_json(parts + [rules + "Go day by day: finish one weekday completely, then the next."], READ_SCHEMA, SYSTEM, temperature=0.0),
-            self.voice.vision_json(parts + [rules + "Go period by period: read period 1 across all weekdays, then period 2, and so on, then sort the result into days."],
-                                   READ_SCHEMA, SYSTEM, temperature=0.3),
-        )
+        first, second = await self._two_readings(full, mime, crop, rules)
+
+        def checked(*readings) -> bool | None:
+            """True when a reading printed the right class on its row, False when they all printed another one, None when nothing was printed."""
+            seen = [str(r.get("row_label") or "").strip() for r in readings]
+            seen = [s for s in seen if s]
+            if not seen:
+                return None
+            return any(label_matches(s, entry) for s in seen)
+
+        verified = checked(first, second)
+        if verified is False and data_box:
+            log.info("Timetable rows read were '%s' / '%s', not the chosen class: reading again with a wider crop", first.get("row_label"), second.get("row_label"))
+            crop = (await asyncio.to_thread(compose, data, head_box, expand_box(data_box)))[0]
+            first, second = await self._two_readings(
+                full, mime, crop, rules + f"The cut-out now also shows the neighbouring classes: transcribe ONLY the row whose label is {who}, never the rows above or below it. ")
+            verified = checked(first, second)
         result = merge(first, second)
         if not result["days"]:
             raise VisionError(f"I found {label} but couldn't read any lessons from it")
+        if result["unsure_count"]:
+            await self._arbitrate(result, full, mime, crop, who)
+        result["verified"] = verified
         result["grade"], result["klass"] = result["grade"] or entry.get("grade", ""), result["klass"] or entry.get("klass", "")
         result["label"] = result["label"] or entry.get("label", "")
         scan.setdefault("results", {})[slot] = result
@@ -556,7 +697,7 @@ class Timetable:
         """Write what July understood for the chosen class (its whole week) in the understanding channel, so it can be checked."""
         try:
             channel = self.bot.get_channel(self.understanding_channel_id) or await self.bot.fetch_channel(self.understanding_channel_id)
-            await channel.send(f"here is what i understood for {_title(result)}", embed=embed_week(result, source),
+            await channel.send(f"here is what i understood for {_title(result)}", **await pictured(embed_week(result, source), result),
                                allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as exc:
             log.warning("Could not post the timetable in the understanding channel (HTTP %s); I need View Channel and Send Messages there", exc.status)
@@ -571,20 +712,57 @@ class Timetable:
                 target = self.target
         if target is None:
             raise VisionError("no class is set yet: use /timetable set with your grade and class")
-        async with self._lock:
+        def lookup():
             hits = self.match(*target)
             if not hits:
                 if not self.scans:
                     raise VisionError("I haven't seen a timetable picture yet: post it in the timetable channel")
                 raise VisionError(f"I couldn't find {' '.join(target).strip()} in the latest picture. I can see: {', '.join(self.class_names()[:12])}")
             key, scan, entry = hits[0]
-            slot = _hash(class_key(entry.get("grade", ""), entry.get("klass", "")))
+            return key, scan, entry, _hash(class_key(entry.get("grade", ""), entry.get("klass", "")))
+
+        key, scan, entry, slot = lookup()
+        cached = scan.get("results", {}).get(slot)
+        if cached and not force:      # an answer we already have never waits for a read that is running (a rescan shouldn't keep July silent)
+            return cached, f"from {scan.get('filename', 'the picture')}"
+        async with self._lock:
+            key, scan, entry, slot = lookup()
             fresh = force or not scan.get("results", {}).get(slot)
             result = await self.read_class(key, scan, entry, force=force)
         source = f"from {scan.get('filename', 'the picture')}"
         if fresh and announce:
             await self.announce(result, source)
         return result, source
+
+    @property
+    def rescanning(self) -> bool:
+        return self._rescan_task is not None and not self._rescan_task.done()
+
+    def start_rescan(self, on_done) -> bool:
+        """Read the picture again from scratch WITHOUT making the caller wait: the old reading stays usable meanwhile.
+
+        `on_done(result, source, error)` is awaited when it finishes (result is None and error is set when it failed).
+        Returns False when a rescan is already running.
+        """
+        if self.rescanning:
+            return False
+        self._rescan_task = asyncio.create_task(self._rescan(on_done))
+        return True
+
+    async def _rescan(self, on_done):
+        result = source = None
+        error = ""
+        try:
+            result, source = await self.current(force=True)
+        except VisionError as exc:
+            error = str(exc)
+        except Exception as exc:
+            log.warning("Timetable rescan crashed (%s)", type(exc).__name__, exc_info=True)
+            error = "something went wrong while reading it"
+        try:
+            await on_done(result, source, error)
+        except Exception:
+            log.warning("Could not report the finished timetable rescan", exc_info=True)
 
     async def set_class(self, grade: str, klass: str) -> str:
         grade, klass = " ".join(str(grade or "").split()), " ".join(str(klass or "").split())
@@ -635,7 +813,7 @@ class Timetable:
                 await message.channel.send(f"scanned! i wrote the whole week for {_title(result)}{where}", reference=message,
                                            mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             try:
-                await message.add_reaction("🐒")
+                await message.add_reaction("🐻")
             except discord.HTTPException:
                 pass
         except (VisionError, ValueError) as exc:
@@ -748,7 +926,7 @@ class Timetable:
             except Exception:
                 intro = None
         try:
-            await channel.send(intro or None, embed=embed_day(result, now), allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(intro or None, **await pictured(embed_day(result, now), result, now), allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as exc:
             log.warning("Could not post the timetable (HTTP %s)", exc.status)
             return f"couldn't post (HTTP {exc.status})"

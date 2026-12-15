@@ -6,6 +6,8 @@ The declarations here only describe the tools to Gemini; main.py runs them (uplo
 from google.genai import types
 
 UPLOAD = "upload_asset"
+PENDING = "list_pending_open_use"
+MARK_DONE = "mark_open_use_done"
 SHOW = "show_assets"
 LIST = "list_assets"
 HARVEST = "harvest_banana"
@@ -280,7 +282,7 @@ def _asset_declarations(string, integer, array):
         types.FunctionDeclaration(
             name=UPLOAD,
             description=(
-                "Prepare an upload of the picture(s) or audio file(s) (MP3, OGG, WAV, FLAC) the owner attached to Roblox as a group asset: it posts a preview with an Upload button they must press. Use it whenever they ask to upload, "
+                "Prepare an upload of up to 10 pictures or audio files (MP3, OGG, WAV, FLAC) the owner attached to Roblox as a group asset: it posts a preview with an Upload button they must press. Use it whenever they ask to upload, "
                 "save, make or turn a picture into a decal or image. It uses the PNG/JPEG pictures attached to their latest "
                 "message, or else the ones they sent most recently. Pick sensible defaults instead of asking: Decal unless "
                 "they said image, Private unless they said open use, and a short name from what they said or from the picture."
@@ -289,6 +291,21 @@ def _asset_declarations(string, integer, array):
                 "kind": types.Schema(type=string, enum=["Decal", "Image", "Audio"], description="Decal (default), Image, or Audio for a sound file"),
                 "name": types.Schema(type=string, description="Display name, at most 50 characters"),
                 "access": types.Schema(type=string, enum=["Private", "Open Use"], description="Requested access, Private by default"),
+                "names": types.Schema(type=array, items=types.Schema(type=string), description="When they attached several pictures and named each one, one name per picture in the order sent; otherwise leave out"),
+                "again": types.Schema(type=types.Type.BOOLEAN, description="true ONLY when they say to upload it again, anyway or as a duplicate. Files already uploaded before are skipped otherwise"),
+            }),
+        ),
+        types.FunctionDeclaration(
+            name=PENDING,
+            description=("List the approved assets the owner uploaded as Open Use that are still waiting for them to switch Open Use on in Creator Hub (the same as /pending), "
+                         "with a link to each. Use it for 'what's pending', 'which assets still need open use', 'what do I need to open'."),
+        ),
+        types.FunctionDeclaration(
+            name=MARK_DONE,
+            description="Tick assets off the pending Open Use list once the owner says they switched them on in Creator Hub (the same as /pending's Mark buttons).",
+            parameters=types.Schema(type=types.Type.OBJECT, properties={
+                "asset_ids": types.Schema(type=array, items=types.Schema(type=string), description="The asset IDs they finished"),
+                "all": types.Schema(type=types.Type.BOOLEAN, description="true to tick off everything pending, only if they said all of them are done"),
             }),
         ),
         types.FunctionDeclaration(

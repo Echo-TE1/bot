@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 
 MAX_NAME = 50
-MAX_FILES = 3
+MAX_FILES = 10   # Discord allows 10 attachments per message
 MAX_SHOWN = 5
 
 _QUOTED = re.compile(r"[\"“”']([^\"“”']{1,80})[\"“”']")
@@ -22,6 +22,7 @@ _DECAL = re.compile(r"\bdecals?\b", re.IGNORECASE)
 _IMAGE = re.compile(r"\b(?:images?|pictures?|pics?)\b", re.IGNORECASE)
 _AUDIO = re.compile(r"\b(?:audios?|sounds?|songs?|music|mp3s?|oggs?|wavs?|flac|tracks?|sfx)\b", re.IGNORECASE)
 AUDIO_EXTS = (".mp3", ".ogg", ".wav", ".flac")
+_AGAIN = re.compile(r"\b(?:again|anyway|any\s+way|duplicates?|re-?upload|one\s+more\s+time|even\s+if)\b", re.IGNORECASE)
 _OPEN = re.compile(r"\bopen[\s-]*use\b|\bpublic\b|\bopen\b", re.IGNORECASE)
 _SHOW_VERB = re.compile(r"\b(?:show|display|see|view|list|pull\s+up|bring\s+up|get|give|let\s+me\s+see)\b", re.IGNORECASE)
 _ASSET_NOUN = re.compile(r"\b(?:assets?|decals?|images?|pictures?|pics?|library|uploads|audios?|sounds?|songs?|music|tracks?)\b", re.IGNORECASE)
@@ -45,6 +46,7 @@ class UploadRequest:
     access: str              # "Private" or "Open Use"
     name: str | None         # None -> use each file's own name
     kind_guessed: bool = False
+    again: bool = False      # "upload it again" / "anyway": upload files that were already uploaded before
 
 
 @dataclass
@@ -82,7 +84,7 @@ def parse_upload(text: str) -> UploadRequest | None:
     quoted = _QUOTED.search(text)
     named = _NAMED.search(text)
     raw = quoted.group(1) if quoted else (named.group(1) if named else None)
-    return UploadRequest(kind=kind, access=access, name=clean_name(raw, "") if raw else None, kind_guessed=guessed)
+    return UploadRequest(kind=kind, access=access, name=clean_name(raw, "") if raw else None, kind_guessed=guessed, again=bool(_AGAIN.search(text)))
 
 
 def wants_show(text: str, has_attachments: bool = False) -> bool:

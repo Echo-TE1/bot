@@ -547,7 +547,7 @@ class WallE:
         pictures = self._image_attachments(message)
         self._recent_images = [(t, a) for t, a in self._recent_images if now - t < RECENT_IMAGE_TTL]
         if pictures:
-            self._recent_images = (self._recent_images + [(now, a) for a in pictures])[-6:]
+            self._recent_images = (self._recent_images + [(now, a) for a in pictures])[-10:]
             return pictures
         return [a for _, a in self._recent_images]
 
@@ -754,7 +754,7 @@ class WallE:
             responses = []
             for name, args in result.calls:
                 try:
-                    if guest and name not in (tools.UPLOAD, tools.SHOW, tools.LIST, tools.DELETE, tools.RESTORE, tools.EDIT, "world_time"):
+                    if guest and name not in (tools.UPLOAD, tools.SHOW, tools.LIST, tools.DELETE, tools.RESTORE, tools.EDIT, tools.PENDING, tools.MARK_DONE, "world_time"):
                         outcome = {"ok": False, "summary": "That isn't something I can do for you."}
                     elif name in tools.MEMORY_TOOLS:
                         outcome = await self._memory_tool(name, args)
@@ -812,14 +812,27 @@ class WallE:
         if name == "post_timetable_now":
             status = await self.timetable.post_today(force=True)
             return {"ok": status == "posted", "summary": "Posted today's timetable in the timetable channel." if status == "posted" else f"Couldn't post it: {status}."}
+        if name == "rescan_timetable":
+            if self.timetable.target is None and len(self.timetable.known_classes()) != 1:
+                return {"ok": False, "summary": "No class is set yet: they need to say their grade and class first (set_timetable_class)."}
+
+            async def finished(result, source, error):
+                if error:
+                    await message.channel.send(f"{tt.EMOJI} i couldn't read the timetable: {error}", allowed_mentions=discord.AllowedMentions.none())
+                else:
+                    await message.channel.send("done reading! here is the fresh week", **await tt.pictured(tt.embed_week(result, source), result),
+                                               allowed_mentions=discord.AllowedMentions.none())
+
+            if not self.timetable.start_rescan(finished):
+                return {"ok": True, "summary": "I'm already reading the picture again: it will be posted in this channel when it's done. Tell them to hang on, don't start another."}
+            return {"ok": True, "summary": "I started reading the timetable picture again in the background. It takes about a minute and the result is posted in this channel when it's done. "
+                                           "The old timetable keeps working meanwhile. Tell them that now, short and cheerful, and don't wait for it."}
         try:
-            result, source = await self.timetable.current(force=(name == "rescan_timetable"))
+            result, source = await self.timetable.current()
         except VisionError as exc:
             return {"ok": False, "summary": f"I can't show the timetable: {exc}."}
         now = datetime.now(OWNER_TZ)
         day = str(args.get("day") or "").strip().lower()
-        if name == "rescan_timetable":
-            day = "week"
         if day in ("", "today"):
             target = now
         elif day == "tomorrow":
@@ -834,13 +847,15 @@ class WallE:
 
         async def send_card():
             if target is None:
-                await message.channel.send(embed=tt.embed_week(result, source), allowed_mentions=discord.AllowedMentions.none())
+                await message.channel.send(**await tt.pictured(tt.embed_week(result, source), result), allowed_mentions=discord.AllowedMentions.none())
             else:
-                await message.channel.send(embed=tt.embed_day(result, target, "Timetable"), allowed_mentions=discord.AllowedMentions.none())
+                await message.channel.send(**await tt.pictured(tt.embed_day(result, target, "Timetable"), result, target), allowed_mentions=discord.AllowedMentions.none())
 
         self.after_reply(message.id, send_card)
         body = tt.week_text(result) if target is None else f"{target.strftime('%A %d %B')}:\n" + tt.day_text(result, target.weekday()).replace("`", "")
         warn = " Lessons marked with a question mark were not read with certainty; say so." if result.get("unsure_count") else ""
+        if result.get("verified") is False:
+            warn += " The class label printed on the row didn't match their class, so say they should compare it with the picture."
         return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A card with it appears right after your reply.{warn}\n{body}"}
 
     async def _web_tool(self, name: str, args: dict) -> dict:

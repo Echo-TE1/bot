@@ -188,7 +188,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
                                              f"I saved your class, but reading the timetable failed: {exc}. Try `/timetable rescan`."), ephemeral=True)
             return
         from . import timetable as tt
-        await i.followup.send(content=f"your class is {label}. here is the week:", embed=tt.embed_week(result, source), ephemeral=True)
+        await i.followup.send(content=f"your class is {label}. here is the week:", **await tt.pictured(tt.embed_week(result, source), result), ephemeral=True)
 
     @timetable.command(name="show", description="Show your timetable")
     @app_commands.describe(day="today, tomorrow, a weekday, or the whole week")
@@ -203,23 +203,28 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             return
         now = datetime.now(OWNER_TZ)
         if day == "week":
-            e = tt.embed_week(result, source)
+            kwargs = await tt.pictured(tt.embed_week(result, source), result)
         else:
             target = now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=(tt.DAYS_EN.index(day.capitalize()) - now.weekday()) % 7)
-            e = tt.embed_day(result, target, day.capitalize())
-        await i.followup.send(embed=e, ephemeral=True)
+            kwargs = await tt.pictured(tt.embed_day(result, target, day.capitalize()), result, target)
+        await i.followup.send(**kwargs, ephemeral=True)
 
     @timetable.command(name="rescan", description="Read your class from the timetable picture again, from scratch")
     async def timetable_rescan(i: discord.Interaction):
         if not await _tt_guard(i):
             return
         from . import timetable as tt
-        try:
-            result, source = await walle.timetable.current(force=True)
-        except Exception as exc:
-            await i.followup.send(embed=card("Couldn't read it", str(exc)), ephemeral=True)
+
+        async def finished(result, source, error):
+            if error:
+                await i.followup.send(embed=card("Couldn't read it", error), ephemeral=True)
+            else:
+                await i.followup.send(content="done reading! here is the fresh week:", **await tt.pictured(tt.embed_week(result, source), result), ephemeral=True)
+
+        if not walle.timetable.start_rescan(finished):
+            await i.followup.send(embed=card("Already reading it", "I'm still reading the picture. The result arrives here when it's done."), ephemeral=True)
             return
-        await i.followup.send(embed=tt.embed_week(result, source), ephemeral=True)
+        await i.followup.send(embed=card("Reading it again", "Started! This takes about a minute. The result arrives here when it's done, and the old timetable keeps working meanwhile."), ephemeral=True)
 
     @timetable.command(name="post", description="Post today's timetable in the timetable channel right now")
     async def timetable_post(i: discord.Interaction):
@@ -254,7 +259,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             body = f"{names} has **owner access**: July talks to them like you, with memory, bananas, server tools and everything."
         else:
             body = f"{names} has **limited access**: only asset help in their own DMs and `/ask`. Nothing of yours is shared with them."
-        await i.followup.send(embed=card("🐒 Alt access: " + ("on" if walle.alt_access else "off"), body), ephemeral=True)
+        await i.followup.send(embed=card("🐻 Alt access: " + ("on" if walle.alt_access else "off"), body), ephemeral=True)
 
     @tree.command(name="mood", description="Show July's current mood")
     @everywhere
@@ -262,7 +267,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         if not await authorized(i):
             return
         if not walle.mood:
-            await i.followup.send(embed=card("🐒 Mood: unknown", "July's brain isn't connected."), ephemeral=True)
+            await i.followup.send(embed=card("🐻 Mood: unknown", "July's brain isn't connected."), ephemeral=True)
             return
         m = walle.mood.describe()
         e = card(f"{m['emoji']} July is feeling {m['label']}")
@@ -280,7 +285,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         if not await authorized(i):
             return
         bot = i.client
-        e = card("🐒 July status")
+        e = card("🐻 July status")
         e.add_field(name="Uptime", value=human_duration(time.time() - STARTED))
         e.add_field(name="Ping", value=f"{round(bot.latency * 1000)} ms" if bot.latency == bot.latency else "—")
         e.add_field(name="Servers", value=str(len(bot.guilds)))
