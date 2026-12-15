@@ -102,8 +102,8 @@ def _strip_tool_json(text: str) -> tuple[str, bool]:
     found = False
     out = text
     names = "|".join(sorted((re.escape(n) for n in _tool_names()), key=len, reverse=True))
-    call = re.compile(rf"\b(?:{names})\s*\([^)]*\)")
-    bare = re.compile(rf"(?im)^[ \t>*`_-]*(?:{names})[ \t`*_]*(?:\([^)\n]*\))?[ \t`*_.!]*$")   # a line that is just a tool name, like "show_timetable"
+    call = re.compile(rf"\b(?:{names})\s*(?:\([^)]*\)|\{{[^}}]*\}}|\[[^\]]*\])")   # name(...), name{...} or name[...]
+    bare = re.compile(rf"(?im)^[ \t>*`_-]*(?:{names})[ \t`*_]*(?:\([^)\n]*\)|\{{[^}}\n]*\}})?[ \t`*_.!]*$")   # a line that is just a tool name, like "show_timetable"
     if bare.search(out):
         found = True
         out = bare.sub("", out)
@@ -724,18 +724,21 @@ class WallE:
                 if isinstance(result, str) and allow_tools and not summaries:
                     rest, stray = _strip_tool_json(result)
                     if stray:
-                        # The model typed a tool call as text instead of making it. Ask once more to make it properly.
+                        # The model typed a tool call as text instead of making it. Ask again to make it properly.
                         log.warning("The AI wrote a tool call as text (%s); asking it to make the call", result[:80].replace("\n", " "))
+                        typed = result.strip()[:400]
                         contents = contents + [
-                            types.Content(role="model", parts=[types.Part.from_text(text=rest or "ok")]),
+                            types.Content(role="model", parts=[types.Part.from_text(text=typed)]),
                             types.Content(role="user", parts=[types.Part.from_text(text=(
-                                "[System: you typed a tool call as text, so nothing happened. Actually call the tool now, with the right name "
-                                "and arguments. Do not write JSON in your reply.]"))]),
+                                "[System: you typed that tool call as plain text, so nothing happened and the owner saw it. Make the real function call now "
+                                "with the same arguments, and write nothing else. After it runs, answer in your usual style.]"))]),
                         ]
                         continue
                     result = rest
                 elif isinstance(result, str):
-                    result = _strip_tool_json(result)[0]
+                    rest, stray = _strip_tool_json(result)
+                    # Still typed instead of called and nothing ran: don't claim success.
+                    result = "oops that did not go through. say it again?" if stray and not summaries else rest
                 return result or (" ".join(summaries)[: self.config.chat_reply_chars] or None)
             responses = []
             for name, args in result.calls:
