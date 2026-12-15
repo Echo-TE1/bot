@@ -483,7 +483,7 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             if hasattr(channel, "guild") and channel.guild is not None:
                 _need(guild, "send_messages", "view_channel", channel=channel, doing="send a message there")
             try:
-                sent = await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
+                await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
             except discord.Forbidden:
                 raise _forbidden("post there")
             return {"ok": True, "summary": f"Posted the message in {getattr(channel, 'mention', 'this chat')}."}
@@ -781,7 +781,6 @@ async def run(name: str, args: dict, message: discord.Message, bot: discord.Clie
             _need(guild, "manage_threads" if isinstance(channel, discord.Thread) else "manage_channels", channel=channel if isinstance(channel, discord.Thread) else None,
                   doing="edit that thread" if isinstance(channel, discord.Thread) else "edit channels")
             changes: dict = {}
-            notes: list[str] = []
             thread = isinstance(channel, discord.Thread)
             if args.get("new_name"):
                 changes["name"] = re.sub(r"\s+", " ", str(args["new_name"])).strip()[:100]

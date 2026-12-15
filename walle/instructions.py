@@ -128,7 +128,7 @@ class Instructions:
             kept[mid] = found[mid]
             total += len(found[mid])
         self.items = kept
-        self.last_scan = asyncio.get_event_loop().time()
+        self.last_scan = asyncio.get_running_loop().time()
         log.info("Instructions channel scanned: %d instruction(s) in mind", len(kept))
 
     def start(self):

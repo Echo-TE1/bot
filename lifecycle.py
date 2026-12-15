@@ -20,7 +20,6 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import discord
-from pymongo.errors import DuplicateKeyError
 
 JST = timezone(timedelta(hours=9), "JST")
 HOST_ID = os.getenv("RENDER_INSTANCE_ID") or None  # the same on every process started in one Render container

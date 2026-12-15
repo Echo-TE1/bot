@@ -28,6 +28,7 @@ from . import lines, tools
 from .gemini import GeminiVoice, ToolTurn
 from .memory import Memory
 from .scheduled import Scheduled
+from .timeparse import when_from_args
 from .mood import MoodEngine
 from .state import StateStore
 from .instructions import Instructions
@@ -777,16 +778,9 @@ class WallE:
             result = await self.memory.cancel_reminder(args.get("about", ""))
             return {"ok": result.startswith("Cancelled"), "summary": result}
         if name == "set_reminder":
-            due = None
-            try:
-                if args.get("minutes_from_now") not in (None, ""):
-                    due = time.time() + max(0, int(args["minutes_from_now"])) * 60
-                elif args.get("at"):
-                    due = datetime.strptime(str(args["at"]).strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=OWNER_TZ).timestamp()
-            except (ValueError, TypeError):
-                due = None
+            due = when_from_args(args, OWNER_TZ)
             if due is None:
-                return {"ok": False, "summary": "I need either minutes from now or a time like 2026-12-14 18:30."}
+                return {"ok": False, "summary": "I need either minutes_from_now or a time like 2026-12-14 18:30 (a bare time like 18:30 also works)."}
             result = await self.memory.add_reminder(args.get("text", ""), due)
             if result != "Reminder set.":
                 return {"ok": False, "summary": result}
@@ -888,16 +882,9 @@ class WallE:
             result = await self.scheduled.cancel(args.get("about", ""))
             return {"ok": result.startswith("Cancelled"), "summary": result}
         # schedule_message
-        due = None
-        try:
-            if args.get("minutes_from_now") not in (None, ""):
-                due = time.time() + max(0, int(args["minutes_from_now"])) * 60
-            elif args.get("at"):
-                due = datetime.strptime(str(args["at"]).strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=OWNER_TZ).timestamp()
-        except (ValueError, TypeError):
-            due = None
+        due = when_from_args(args, OWNER_TZ)
         if due is None:
-            return {"ok": False, "summary": "I need either minutes from now or a time like 2026-12-14 18:00."}
+            return {"ok": False, "summary": "I need either minutes_from_now or a time like 2026-12-14 18:00 (a bare time like 18:00 also works)."}
         try:
             guild = serveractions.guild_for(self.bot, message, self.config.home_channel_id)
             wanted = str(args.get("channel", "") or "").strip()

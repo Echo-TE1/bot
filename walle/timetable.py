@@ -654,7 +654,7 @@ class Timetable:
     def forget_message(self, message_id: int):
         for key in [k for k in self.scans if k.startswith(f"{message_id}:")]:
             self.scans.pop(key, None)
-        asyncio.get_event_loop().create_task(self._drop(message_id))
+        asyncio.get_running_loop().create_task(self._drop(message_id))
 
     async def _drop(self, message_id: int):
         try:

@@ -8,7 +8,6 @@ the relay, and a failure to send just keeps the lines for the next try.
 import asyncio
 import collections
 import logging
-import time
 from datetime import datetime, timezone
 
 import discord
