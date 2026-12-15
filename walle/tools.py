@@ -18,6 +18,7 @@ SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
 EDIT = "edit_asset"
 TIMETABLE_TOOLS = ("show_timetable", "set_timetable_class", "rescan_timetable", "post_timetable_now")
 UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code")
+WEB_TOOLS = ("web_search", "read_link")
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
 SERVER_TOOLS = ("manage_channels", "delete_my_messages", "purge_messages", "send_message", "add_role", "remove_role", "create_role", "delete_role", "set_nickname", "lock_channel", "create_invite", "move_member", "server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
 
@@ -36,6 +37,18 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True, 
     if memory:
         found += _memory_declarations(string, integer)
         found += [
+            types.FunctionDeclaration(
+                name="web_search",
+                description=("Search the live web (Google) and get a short sourced answer. Use it for anything recent or that changes: news, prices, releases, scores, "
+                             "weather-like facts, who currently holds a role, whether something still exists, or any fact you aren't sure of. "
+                             "Don't use it for things you know well that don't change, or for the bot's own data. Write the query like a search, in English unless the topic is local."),
+                parameters=types.Schema(type=obj, properties={"query": types.Schema(type=string, description="What to look up, written as a good search query or a precise question")}, required=["query"])),
+            types.FunctionDeclaration(
+                name="read_link",
+                description=("Open a web link and read it. Use it whenever the owner pastes a URL or says 'check this page / summarise this link / what does this say', "
+                             "and for a specific page found with web_search. Pass the question they have about the page, if any."),
+                parameters=types.Schema(type=obj, properties={"url": types.Schema(type=string, description="The full http or https link"),
+                                                              "question": types.Schema(type=string, description="What to find out from the page; empty for a plain summary")}, required=["url"])),
             types.FunctionDeclaration(
                 name="show_timetable",
                 description=("Show the owner's school timetable (their grade and class, read from the picture in the timetable channel). Use it for 'what's my timetable', "
