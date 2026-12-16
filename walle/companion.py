@@ -111,6 +111,8 @@ def _without_lesson_list(text: str | None) -> str | None:
     if not text:
         return text
     kept = [line for line in text.split("\n") if not _LESSON_LINE.match(line)]
+    if len(kept) != len(text.split("\n")) and sum(bool(re.match(r"\s*[-•*·]\s", l)) for l in kept) < 3:
+        kept = [re.sub(r"^(\s*)[-•*·]\s+", r"\1", l) for l in kept]   # a stray leftover bullet line isn't a list any more
     cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
     return cleaned or text if len(kept) == len(text.split("\n")) else (cleaned or "here you go boss")
 
@@ -124,9 +126,22 @@ def _request_text(message) -> str:
     return ""
 
 
-def wants_timetable(text: str) -> str | None:
+_DAY_WORDS = {"today", "tomorrow", "tmrw", "tomorow", "week", "weekly", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+              "sunday", "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun", "明日", "今日", "月曜", "火曜", "水曜", "木曜", "金曜"}
+_FILLER = {"and", "so", "ok", "okay", "then", "how", "about", "what", "whats", "hows", "s", "now", "show", "me", "check", "the", "for", "on",
+           "next", "pls", "please", "too", "my", "is", "it", "how's", "what's", "this", "also", "same", "one"}
+
+
+def _is_day_followup(low: str) -> bool:
+    """A short follow-up that is only a day, like "how about tomorrow", "and friday?" or "next week then"."""
+    tokens = re.findall(r"[a-z']+|[一-鿿]+", low)
+    return bool(tokens) and len(tokens) <= 6 and any(t in _DAY_WORDS for t in tokens) and all(t in _DAY_WORDS or t in _FILLER for t in tokens)
+
+
+def wants_timetable(text: str, recent: bool = False) -> str | None:
     """Does this message ask to see the school timetable, even with typos ("timtable", "shedule", "time table")?
 
+    `recent` says a timetable picture was just shown, so "how about tomorrow" is a timetable request too.
     Returns the day to show ("today", "tomorrow", "week" or a weekday name), or None. Changes to the timetable (set the class,
     rescan) and scheduled messages are not "see it" requests, so they go on to the AI as before.
     """
@@ -138,15 +153,23 @@ def wants_timetable(text: str) -> str | None:
     words = re.findall(r"[a-z]+", low)
     candidates = list(words) + [a + b for a, b in zip(words, words[1:]) if a not in _TT_NOT and b not in _TT_NOT and len(a) > 1]   # "time table" -> "timetable"
     found = "時間割" in text or any(len(w) >= 5 and difflib.get_close_matches(w, _TT_TARGETS, n=1, cutoff=0.8) for w in candidates if w not in _TT_NOT)
-    if not found:
-        return None
+    if not found and not (recent and _is_day_followup(low)):
+        return None   # (a short follow-up like "how about tomorrow" right after a timetable counts too)
     if re.search(r"tomorrow|tmrw|tomorow|明日", low):
         return "tomorrow"
     if re.search(r"\bweek(?:ly)?\b|whole|\ball\b|全部|今週", low):
         return "week"
+    skip = {"the", "and", "for", "can", "you", "pls", "plz", "tim", "what", "about", "how", "please"}
+    best, best_score = None, 0.0
     for name in _WEEKDAYS:
-        if any(difflib.SequenceMatcher(None, w, name).ratio() >= 0.8 or (len(w) >= 3 and name.startswith(w)) for w in words if len(w) >= 3 and w not in ("the", "and", "for", "can", "you", "pls", "plz", "tim")):
-            return name
+        for w in words:
+            if len(w) < 3 or w in skip:
+                continue
+            score = 1.0 if w == name or (len(w) <= 5 and name.startswith(w) and len(w) >= 3) else difflib.SequenceMatcher(None, w, name).ratio()
+            if score > best_score:
+                best, best_score = name, score
+    if best and best_score >= 0.8:
+        return best
     return "today"
 
 
@@ -186,6 +209,7 @@ def _strip_tool_json(text: str) -> tuple[str, bool]:
 
 
 class WallE:
+    _tt_last = 0.0   # when the last timetable picture went out (set per instance in __init__)
     def __init__(self, bot: discord.Client, db, owner_id: int, config: WallEConfig | None = None):
         self.bot = bot
         self.owner_id = owner_id
@@ -227,6 +251,7 @@ class WallE:
         self.guest_ids: frozenset = frozenset()  # other trusted users: in their own DMs they get asset help only (set by main.py)
         self._guest_chat: dict[int, dict] = {}   # their short, in-memory chat so follow-ups work; never saved
         self._tt_sent: set[int] = set()
+        self._tt_last = 0.0   # when the last timetable picture went out
         self._tt_shown: set[int] = set()   # messages whose timetable picture is already queued
         self._after_reply: dict[int, list] = {}  # message id -> coroutine functions to run once the reply is out
         self.action_handler = None  # async (message) -> bool: uploads/shows assets from plain-language requests (set by main.py)
@@ -709,10 +734,13 @@ class WallE:
         """Run `send()` (an async function) right after the reply to this message is sent, so the AI's comment comes first."""
         self._after_reply.setdefault(message_id, []).append(send)
 
+    def _tt_recent(self) -> bool:
+        return time.time() - self._tt_last < 900
+
     async def finish(self, message) -> None:
         """After the reply is out: send the cards the AI queued, then make sure a timetable request got its picture."""
         await self._flush_after(message.id)
-        day = wants_timetable(_request_text(message))
+        day = wants_timetable(_request_text(message), self._tt_recent())
         if day is None:
             return
         if message.id in self._tt_shown and message.id in self._tt_sent:
@@ -744,6 +772,7 @@ class WallE:
         except Exception as exc:
             log.warning("Could not send the timetable picture: %s: %s", type(exc).__name__, exc, exc_info=True)
             return False
+        self._tt_last = time.time()
         if message_id is not None:
             self._tt_sent.add(message_id)
         return True
@@ -818,12 +847,14 @@ class WallE:
         A request to see the timetable always ends with the picture, however it was worded (typos included): the AI is made to call
         show_timetable first, and if no picture went out after its reply, `finish()` sends it directly.
         """
-        day = None if guest else wants_timetable(_request_text(message))
-        if day is None:
-            return await self._converse_rounds(contents, message, images, assets, guest)
+        day = None if guest else wants_timetable(_request_text(message), self._tt_recent())
         self._tt_shown.discard(message.id)
-        reply = await self._converse_rounds(contents, message, images, assets, guest, force_first="show_timetable")
-        return _without_lesson_list(reply)
+        if day is None:
+            reply = await self._converse_rounds(contents, message, images, assets, guest)
+        else:
+            reply = await self._converse_rounds(contents, message, images, assets, guest, force_first="show_timetable")
+        # Whenever the picture goes out with the reply, the reply doesn't also list the lessons.
+        return _without_lesson_list(reply) if day is not None or message.id in self._tt_shown else reply
 
     async def _converse_rounds(self, contents: list, message: discord.Message, images: list, assets: bool = True,
                                guest: bool = False, force_first: str | None = None) -> str | None:
@@ -960,13 +991,14 @@ class WallE:
             else:
                 await message.channel.send(**await tt.pictured(tt.embed_day(result, target, "Timetable"), result, target), allowed_mentions=discord.AllowedMentions.none())
             self._tt_sent.add(message.id)
+            self._tt_last = time.time()
 
         self.after_reply(message.id, send_card)
         body = tt.week_text(result) if target is None else f"{target.strftime('%A %d %B')}:\n" + tt.day_text(result, target.weekday()).replace("`", "")
         warn = " Lessons marked with a question mark were not read with certainty; say so." if result.get("unsure_count") else ""
         if result.get("verified") is False:
             warn += " The class label printed on the row didn't match their class, so say they should compare it with the picture."
-        if wants_timetable(_request_text(message)) is not None:
+        if wants_timetable(_request_text(message), self._tt_recent()) is not None:
             # A plain "show me my timetable": the AI isn't given the lessons at all, so it can only comment, never list them.
             return {"ok": True, "summary": (f"The timetable picture for {tt._title(result)} is sent right after your reply. Reply with ONLY a short comment of your own in "
                                             f"your usual style (a cheerful remark about their day). Do not mention any lessons, subjects, periods or times.{warn}")}
