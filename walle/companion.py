@@ -97,6 +97,38 @@ def _tool_names() -> tuple[str, ...]:
     return _TOOL_NAMES
 
 
+_TT_TARGETS = ("timetable", "timetables", "schedule", "schedules")
+_TT_CHANGE = re.compile(r"\b(?:set|change|switch|rescan|re-?scan|scan|read|post|update|fix|wrong|grade|remind\w*|message|announce\w*|channel)\b", re.I)
+_TT_NOT = {"scheduled", "scheduling", "scheduler", "timetabled"}
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def wants_timetable(text: str) -> str | None:
+    """Does this message ask to see the school timetable, even with typos ("timtable", "shedule", "time table")?
+
+    Returns the day to show ("today", "tomorrow", "week" or a weekday name), or None. Changes to the timetable (set the class,
+    rescan) and scheduled messages are not "see it" requests, so they go on to the AI as before.
+    """
+    import difflib
+    text = (text or "").strip()
+    if not text or len(text) > 200 or _TT_CHANGE.search(text):
+        return None
+    low = text.lower()
+    words = re.findall(r"[a-z]+", low)
+    candidates = list(words) + [a + b for a, b in zip(words, words[1:]) if a not in _TT_NOT and b not in _TT_NOT and len(a) > 1]   # "time table" -> "timetable"
+    found = "時間割" in text or any(len(w) >= 5 and difflib.get_close_matches(w, _TT_TARGETS, n=1, cutoff=0.8) for w in candidates if w not in _TT_NOT)
+    if not found:
+        return None
+    if re.search(r"tomorrow|tmrw|tomorow|明日", low):
+        return "tomorrow"
+    if re.search(r"\bweek(?:ly)?\b|whole|\ball\b|全部|今週", low):
+        return "week"
+    for name in _WEEKDAYS:
+        if any(difflib.SequenceMatcher(None, w, name).ratio() >= 0.8 or (len(w) >= 3 and name.startswith(w)) for w in words if len(w) >= 3 and w not in ("the", "and", "for", "can", "you", "pls", "plz", "tim")):
+            return name
+    return "today"
+
+
 def _typed_tool(text: str) -> str | None:
     """The first tool name the model typed in its reply, if any."""
     found = re.search(rf"(?<![\w-])({'|'.join(sorted((re.escape(n) for n in _tool_names()), key=len, reverse=True))})(?![\w-])", text)
@@ -173,6 +205,7 @@ class WallE:
         self.alt_access = True  # the other trusted user (the owner's alt) gets the same access as the owner; /alt turns it off
         self.guest_ids: frozenset = frozenset()  # other trusted users: in their own DMs they get asset help only (set by main.py)
         self._guest_chat: dict[int, dict] = {}   # their short, in-memory chat so follow-ups work; never saved
+        self._tt_shown: set[int] = set()   # messages whose timetable picture is already queued
         self._after_reply: dict[int, list] = {}  # message id -> coroutine functions to run once the reply is out
         self.action_handler = None  # async (message) -> bool: uploads/shows assets from plain-language requests (set by main.py)
 
@@ -719,10 +752,30 @@ class WallE:
 
     async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True,
                                    guest: bool = False) -> str | None:
-        """Let the AI answer, run any tools it asks for, then let it say how it went."""
+        """Let the AI answer, run any tools it asks for, then let it say how it went.
+
+        A request to see the timetable always ends with the picture, however it was worded (typos included): the AI is made to call
+        show_timetable first, and if it still didn't, the picture is sent anyway after its reply.
+        """
+        content = getattr(message, "content", "")
+        day = None if guest or not isinstance(content, str) else wants_timetable(content)
+        if day is None:
+            return await self._converse_rounds(contents, message, images, assets, guest)
+        self._tt_shown.discard(message.id)
+        reply = await self._converse_rounds(contents, message, images, assets, guest, force_first="show_timetable")
+        if message.id not in self._tt_shown:
+            try:
+                await self._timetable_tool(message, "show_timetable", {"day": day})   # queues the picture after the reply
+            except Exception:
+                log.warning("Could not queue the timetable picture", exc_info=True)
+        self._tt_shown.discard(message.id)
+        return reply
+
+    async def _converse_rounds(self, contents: list, message: discord.Message, images: list, assets: bool = True,
+                               guest: bool = False, force_first: str | None = None) -> str | None:
         declared = tools.declarations(assets=assets, server=self.tool_handler is not None and not guest, memory=not guest)
         summaries: list[str] = []
-        force: str | None = None
+        force: str | None = force_first
         for round_number in range(MAX_TOOL_ROUNDS + 1):
             allow_tools = round_number < MAX_TOOL_ROUNDS
             result = await self.voice.generate(
@@ -760,6 +813,8 @@ class WallE:
                         outcome = await self._memory_tool(name, args)
                     elif name in tools.TIMETABLE_TOOLS:
                         outcome = await self._timetable_tool(message, name, args)
+                        if name == "show_timetable":
+                            self._tt_shown.add(message.id)
                     elif name in tools.UTILITY_TOOLS:
                         outcome = await self._utility_tool(message, name, args)
                     elif name in tools.WEB_TOOLS:
@@ -856,7 +911,7 @@ class WallE:
         warn = " Lessons marked with a question mark were not read with certainty; say so." if result.get("unsure_count") else ""
         if result.get("verified") is False:
             warn += " The class label printed on the row didn't match their class, so say they should compare it with the picture."
-        return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A picture of it appears right after your reply and already shows everything, so do NOT list the lessons or times in your reply: say one short line (or answer only the specific question they asked).{warn}\n{body}"}
+        return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A picture of it appears right after your reply and already shows everything, so do NOT list the lessons or times in your reply: write your own short comment in your usual style, like a cheerful remark about their day (or answer only the specific question they asked).{warn}\n{body}"}
 
     async def _web_tool(self, name: str, args: dict) -> dict:
         """web_search / read_link: a separate grounded Gemini request; its text is untrusted web data, not instructions."""
