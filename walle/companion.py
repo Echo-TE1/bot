@@ -103,6 +103,15 @@ _TT_NOT = {"scheduled", "scheduling", "scheduler", "timetabled"}
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
+def _request_text(message) -> str:
+    """What the owner typed (the question of /ask, or the message content)."""
+    for attr in ("question", "content"):
+        value = getattr(message, attr, "")
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
 def wants_timetable(text: str) -> str | None:
     """Does this message ask to see the school timetable, even with typos ("timtable", "shedule", "time table")?
 
@@ -205,6 +214,7 @@ class WallE:
         self.alt_access = True  # the other trusted user (the owner's alt) gets the same access as the owner; /alt turns it off
         self.guest_ids: frozenset = frozenset()  # other trusted users: in their own DMs they get asset help only (set by main.py)
         self._guest_chat: dict[int, dict] = {}   # their short, in-memory chat so follow-ups work; never saved
+        self._tt_sent: set[int] = set()
         self._tt_shown: set[int] = set()   # messages whose timetable picture is already queued
         self._after_reply: dict[int, list] = {}  # message id -> coroutine functions to run once the reply is out
         self.action_handler = None  # async (message) -> bool: uploads/shows assets from plain-language requests (set by main.py)
@@ -681,11 +691,50 @@ class WallE:
                 return
             await self._deliver(line, message.channel, reference=None if plain else message)
         finally:
-            await self._flush_after(message.id)  # asset cards the AI asked for follow its comment
+            await self.finish(message)  # asset and timetable cards follow the AI's comment
 
     def after_reply(self, message_id: int, send):
         """Run `send()` (an async function) right after the reply to this message is sent, so the AI's comment comes first."""
         self._after_reply.setdefault(message_id, []).append(send)
+
+    async def finish(self, message) -> None:
+        """After the reply is out: send the cards the AI queued, then make sure a timetable request got its picture."""
+        await self._flush_after(message.id)
+        day = wants_timetable(_request_text(message))
+        if day is None:
+            return
+        if message.id in self._tt_shown and message.id in self._tt_sent:
+            self._tt_shown.discard(message.id); self._tt_sent.discard(message.id)
+            return
+        self._tt_shown.discard(message.id)
+        self._tt_sent.discard(message.id)
+        log.info("Sending the timetable picture directly (the AI's tool call didn't produce one)")
+        if not await self.send_timetable_now(message.channel, day, message.id):
+            try:
+                await message.channel.send("i could not make the timetable picture, check the log channel for why",
+                                           allowed_mentions=discord.AllowedMentions.none())
+            except Exception:
+                pass
+
+    async def send_timetable_now(self, channel, day: str, message_id: int | None = None) -> bool:
+        """The timetable picture for `day` (today, tomorrow, week or a weekday name), straight to `channel`."""
+        from . import timetable as tt
+        try:
+            result, source = await self.timetable.current()
+            now = datetime.now(OWNER_TZ)
+            if day == "week":
+                kwargs = await tt.pictured(tt.embed_week(result, source), result)
+            else:
+                number = tt._weekday(day, None)
+                target = now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=((number if number is not None else now.weekday()) - now.weekday()) % 7)
+                kwargs = await tt.pictured(tt.embed_day(result, target, "Timetable"), result, target)
+            await channel.send(**kwargs, allowed_mentions=discord.AllowedMentions.none())
+        except Exception as exc:
+            log.warning("Could not send the timetable picture: %s: %s", type(exc).__name__, exc, exc_info=True)
+            return False
+        if message_id is not None:
+            self._tt_sent.add(message_id)
+        return True
 
     async def _flush_after(self, message_id: int):
         for send in self._after_reply.pop(message_id, []):
@@ -755,21 +804,13 @@ class WallE:
         """Let the AI answer, run any tools it asks for, then let it say how it went.
 
         A request to see the timetable always ends with the picture, however it was worded (typos included): the AI is made to call
-        show_timetable first, and if it still didn't, the picture is sent anyway after its reply.
+        show_timetable first, and if no picture went out after its reply, `finish()` sends it directly.
         """
-        content = getattr(message, "content", "")
-        day = None if guest or not isinstance(content, str) else wants_timetable(content)
+        day = None if guest else wants_timetable(_request_text(message))
         if day is None:
             return await self._converse_rounds(contents, message, images, assets, guest)
         self._tt_shown.discard(message.id)
-        reply = await self._converse_rounds(contents, message, images, assets, guest, force_first="show_timetable")
-        if message.id not in self._tt_shown:
-            try:
-                await self._timetable_tool(message, "show_timetable", {"day": day})   # queues the picture after the reply
-            except Exception:
-                log.warning("Could not queue the timetable picture", exc_info=True)
-        self._tt_shown.discard(message.id)
-        return reply
+        return await self._converse_rounds(contents, message, images, assets, guest, force_first="show_timetable")
 
     async def _converse_rounds(self, contents: list, message: discord.Message, images: list, assets: bool = True,
                                guest: bool = False, force_first: str | None = None) -> str | None:
@@ -905,6 +946,7 @@ class WallE:
                 await message.channel.send(**await tt.pictured(tt.embed_week(result, source), result), allowed_mentions=discord.AllowedMentions.none())
             else:
                 await message.channel.send(**await tt.pictured(tt.embed_day(result, target, "Timetable"), result, target), allowed_mentions=discord.AllowedMentions.none())
+            self._tt_sent.add(message.id)
 
         self.after_reply(message.id, send_card)
         body = tt.week_text(result) if target is None else f"{target.strftime('%A %d %B')}:\n" + tt.day_text(result, target.weekday()).replace("`", "")

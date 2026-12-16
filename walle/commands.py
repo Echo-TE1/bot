@@ -97,6 +97,7 @@ class InteractionMessage:
         self.guild = interaction.guild
         self.attachments = attachments
         self.content = ""
+        self.question = ""   # the /ask text, so a timetable request is recognised
         self.reference = None
         self.mentions: list = []
         self.channel = _InteractionChannel(interaction, private)
@@ -121,6 +122,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         # Outside DMs and the home channel the cards, previews and buttons are private to you, so nobody else in that server sees them.
         in_safe_place = i.guild is None or walle.is_home(i.channel_id or 0)
         msg = InteractionMessage(i, private or not in_safe_place, [attachment] if attachment else [])
+        msg.question = question
         guest = walle.is_guest(i.user.id)  # the alt while its owner access is off: assets only, never the owner's chat
         try:
             usable = walle._image_attachments(msg)
@@ -138,7 +140,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             if not guest:
                 await walle.record(line)
         finally:
-            await walle._flush_after(msg.id)  # cards the AI asked for follow its answer
+            await walle.finish(msg)  # cards the AI asked for follow its answer (and a timetable request always gets its picture)
 
     timetable = app_commands.Group(
         name="timetable", description="Your school timetable, read from the picture",
