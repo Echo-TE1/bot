@@ -115,7 +115,7 @@ class WallEConfig:
             timetable_channel_id=_int("WALLE_TIMETABLE_CHANNEL_ID", 1582018391420575937),
             timetable_post_channel_id=_int("WALLE_TIMETABLE_POST_CHANNEL_ID", 1582018348294607039),
             timetable_understanding_channel_id=_int("WALLE_TIMETABLE_UNDERSTANDING_CHANNEL_ID", 0),
-            timetable_post_hour=min(max(int(_num("WALLE_TIMETABLE_POST_HOUR", 7)), 0), 20),
+            timetable_post_hour=min(max(int(_num("WALLE_TIMETABLE_POST_HOUR", 6)), 0), 20),
             briefing_hour=min(max(int(_num("WALLE_BRIEFING_HOUR", -1)), -1), 20),
             briefing_channel_id=_int("WALLE_BRIEFING_CHANNEL_ID", 0),
             voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 1581217241834463242),
