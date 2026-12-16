@@ -203,6 +203,10 @@ The second allowed user can DM July too. The AI helps them with the group's asse
 
 `/ask` now runs the AI with its tools: it can show, upload (attach a picture or audio file with the `attachment` option), archive and restore assets, and hand out in DMs and the home channel. Answers and cards arrive as follow-ups of the command, so it also works in DMs where the bot isn't a member (user-installed), and with `private` on the cards are private too. The other trusted user gets the assets-only version, with none of the owner's history.
 
+### Timetable by chat
+
+A short message like "timetable", "my schedule tomorrow", "timetable for friday" or "whole week timetable" in your DMs or the home channel is answered straight away with just the picture (an embed holding only the generated image), without going through the AI. Longer questions ("when is maths on friday?") and changes ("set my class to 2 B", "rescan") still go to July.
+
 ### Seasonal events
 
 July notices the date (in the owner's time zone, `OWNER_TZ`) and gets festive. Events: New Year, Lunar New Year, Setsubun, Valentine's, White Day, St. Patrick's, Hanami, April Fools, Easter, Golden Week, Eid al-Fitr and al-Adha, Tanabata, Obon, Halloween, Diwali, Day of the Dead, Shichi-Go-San, Thanksgiving, Hanukkah and Christmas, plus plain winter/spring/summer/autumn flavour (northern hemisphere).

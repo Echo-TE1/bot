@@ -1039,6 +1039,28 @@ async def chat_show(message: discord.Message, request: chat_actions.ShowRequest)
     await chat_send(message, "Your assets", f"Showing {len(rows)} matching asset{'s' if len(rows) != 1 else ''}.", embeds=embeds, files=files)
 
 
+async def send_timetable_picture(message: discord.Message, day: str) -> bool:
+    """A plain "timetable" request: send just the picture (an embed holding only the generated image). False = let the AI answer."""
+    from walle import timetable as tt
+    try:
+        result, source = await walle.timetable.current()
+    except Exception:
+        return False
+    now = datetime.now(OWNER_TZ)
+    if day == "week":
+        kwargs = await tt.pictured(tt.embed_week(result, source), result)
+    else:
+        number = tt._weekday(day, None)
+        target = now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=((number if number is not None else now.weekday()) - now.weekday()) % 7)
+        kwargs = await tt.pictured(tt.embed_day(result, target, "Timetable"), result, target)
+    try:
+        await message.channel.send(**kwargs, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        log.warning("Could not send the timetable picture", exc_info=True)
+        return False
+    return True
+
+
 async def chat_actions_handler(message: discord.Message) -> bool:
     """Called for the owner's DMs and home-channel messages before the AI chats. True = handled here.
 
@@ -1046,6 +1068,10 @@ async def chat_actions_handler(message: discord.Message) -> bool:
     and showing needs a show verb plus an asset word. Everything else goes on to normal AI chat.
     """
     text = (message.content or "").strip()
+    if not message.attachments and walle.timetable is not None:
+        day = chat_actions.parse_timetable(text)
+        if day and await chat_allowed(message) and await send_timetable_picture(message, day):
+            return True
     if message.attachments:
         request = chat_actions.parse_upload(text)
         if request is None:
