@@ -159,25 +159,3 @@ def numbered_names(base: str | None, filenames: list[str]) -> list[str]:
             label = filename.rsplit(".", 1)[0]
         out.append(clean_name(label))
     return out
-
-
-_TT_WORD = re.compile(r"time\s?-?table|\bschedule\b|時間割|lessons?\b|classes today", re.I)
-_TT_OTHER = re.compile(r"\b(?:set|change|switch|rescan|re-?scan|scan|read|post|update|fix|wrong|accura\w*|grade|why|how|broken|error|remind\w*)\b", re.I)
-_TT_DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
-
-
-def parse_timetable(text: str) -> str | None:
-    """A short plain request to see the timetable ("timetable", "show my schedule for tomorrow"): returns "today", "tomorrow",
-    "week" or a weekday name. Anything longer or about changing or rescanning it goes to the AI instead."""
-    text = (text or "").strip()
-    if not text or len(text) > 70 or not _TT_WORD.search(text) or _TT_OTHER.search(text):
-        return None
-    low = text.lower()
-    if re.search(r"tomorrow|明日", low):
-        return "tomorrow"
-    if re.search(r"\bweek(?:ly)?\b|whole|all|全部|今週", low):
-        return "week"
-    for key, number in _TT_DAYS.items():
-        if re.search(rf"\b{key}\w*", low):
-            return ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"][number]
-    return "today"
