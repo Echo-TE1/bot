@@ -11,7 +11,6 @@ import random
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-BONUS = 0.25  # festive banana bonus while an event is on
 
 
 @dataclass(frozen=True)
@@ -22,9 +21,9 @@ class Event:
     start: tuple      # (month, day) or a callable year -> date
     end: tuple | None = None
     note: str = ""    # what the AI may lean on
-    banana: tuple = ()   # banana flavour lines
+    banana: tuple = ()   # old flavour lines, no longer used
     greet: tuple = ()    # one-time greeting lines
-    background: bool = False  # plain seasons: flavour only, no greeting or bonus
+    background: bool = False  # plain seasons: flavour only, no greeting
     table: dict = field(default_factory=dict)  # year -> date for moon-based events
     before: int = 0
     after: int = 0
@@ -223,7 +222,7 @@ def current(today: date) -> Event | None:
 
 
 def festive(today: date) -> Event | None:
-    """A real (non-background) event, used for banana bonuses and greetings."""
+    """A real (non-background) event, used for greetings."""
     for ev in active(today):
         if not ev.background:
             return ev
@@ -246,23 +245,6 @@ def ai_note(today: date) -> str:
         if animal:
             text += f" It is the year of the {animal}."
     return (text + " Mention it only now and then and only when it fits, in your own words, never forced, and never as a description of what you are doing or where you are standing.")
-
-
-def banana_line(today: date, rng: random.Random | None = None) -> tuple[Event, str] | None:
-    """A seasonal banana flavour line (and its event) for harvests, or None."""
-    rng = rng or random
-    ev = current(today)
-    if not ev:
-        return None
-    pool = ev.banana
-    if not pool:  # fall back to another active event that has lines
-        for other in active(today):
-            if other.banana:
-                ev, pool = other, other.banana
-                break
-    if not pool:
-        return None
-    return ev, rng.choice(pool)
 
 
 def greeting(ev: Event, today: date, rng: random.Random | None = None) -> str | None:

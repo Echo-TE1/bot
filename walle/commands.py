@@ -256,7 +256,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
                 return
         names = ", ".join(f"<@{u}>" for u in sorted(walle.guest_ids))
         if walle.alt_access:
-            body = f"{names} has **owner access**: July talks to them like you, with memory, bananas, server tools and everything."
+            body = f"{names} has **owner access**: July talks to them like you, with memory, server tools and everything."
         else:
             body = f"{names} has **limited access**: only asset help in their own DMs and `/ask`. Nothing of yours is shared with them."
         await i.followup.send(embed=card("🐻 Alt access: " + ("on" if walle.alt_access else "off"), body), ephemeral=True)

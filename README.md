@@ -191,10 +191,6 @@ Roblox has no permanent delete for assets, only archiving: an archived asset dis
 
 Each upload is claimed in the database (keyed on the attached file), and the background jobs are claimed per job, so two copies of the bot running side by side during a redeploy can't both upload or both announce the same asset.
 
-### Bananas
-
-`/banana` makes July shake his banana tree and drop a random banana; `/banana action:List my collection` (or asking the AI: "get me a banana", "show my bananas") opens a paged collection card with Back / Next / Quit buttons, your progress, rank, best find and the types you're missing. Each banana is a ripeness (unripe, ripe, overripe, spoiled) combined with a material (plain, bronze, copper, silver, golden, emerald, sapphire, ruby, diamond, obsidian, rainbow, cosmic): 48 kinds, worth more the rarer they are. Counts are kept per user in the `bananas` collection. You can shake up to 5 times per command, with a 6-second pause between commands.
-
 ### Channel management by chat
 
 On top of kick/ban/mute, the AI can **create** text, voice, announcement, forum and stage channels, categories and threads (with topic, slowmode, age restriction and user limit where they apply), **move** a channel (under a category or out of one, to the top or bottom, or above or below another channel) and **edit** one (rename, topic, slowmode, age restriction, voice user limit and bitrate, archive or lock a thread). Announcement, forum and stage channels need Community enabled on the server. The bot needs Manage Channels (and Manage Threads for threads). Only deleting a channel asks for a confirm button.
@@ -205,30 +201,19 @@ The second allowed user can DM July too. The AI helps them with the group's asse
 
 ### `/ask` can do the same things as chat
 
-`/ask` now runs the AI with its tools: it can show, upload (attach a picture or audio file with the `attachment` option), archive and restore assets, and hand out bananas, in DMs and the home channel. Answers and cards arrive as follow-ups of the command, so it also works in DMs where the bot isn't a member (user-installed), and with `private` on the cards are private too. The other trusted user gets the assets-only version, with none of the owner's history.
+`/ask` now runs the AI with its tools: it can show, upload (attach a picture or audio file with the `attachment` option), archive and restore assets, and hand out in DMs and the home channel. Answers and cards arrive as follow-ups of the command, so it also works in DMs where the bot isn't a member (user-installed), and with `private` on the cards are private too. The other trusted user gets the assets-only version, with none of the owner's history.
 
 ### Seasonal events
 
 July notices the date (in the owner's time zone, `OWNER_TZ`) and gets festive. Events: New Year, Lunar New Year, Setsubun, Valentine's, White Day, St. Patrick's, Hanami, April Fools, Easter, Golden Week, Eid al-Fitr and al-Adha, Tanabata, Obon, Halloween, Diwali, Day of the Dead, Shichi-Go-San, Thanksgiving, Hanukkah and Christmas, plus plain winter/spring/summer/autumn flavour (northern hemisphere).
 
 - **Chat:** the AI gets a `[Season: ...]` note and may add a small festive touch, never forced.
-- **Bananas:** a harvest during an event gets a flavour line (like "bananas taste better with christmas breeze") and +25% points. Plain seasons only add flavour.
 - **Greeting:** once per event per year, between 09:00 and 21:00 their time, July DMs a short greeting. It is remembered in the `walle_seasons` collection, so redeploys never repeat it.
 - **Dates:** fixed dates plus a computed Easter and US Thanksgiving. Lunar New Year, Eid, Diwali and Hanukkah come from a table for 2026-2030 in `seasons.py` (windows of several days, so a day's difference doesn't matter). After 2030 those events stay quiet until the table is extended.
 
 ### Full assistant
 
 July answers anything (explanations, code, writing, Roblox, planning, advice, brainstorming), not only bot tasks, and suggests new ideas without being asked. Replies are short for chit-chat and up to `WALLE_CHAT_REPLY_CHARS` (default 1500) for real questions, with code kept in code blocks exactly as written. He can't browse the web, so recent facts may be out of date.
-
-### Banana Activity
-
-July's banana tree also runs as a Discord Activity (like the apps in the Activities shelf): shake the tree, watch the banana drop, and browse the 48-type collection. It uses the same data as `/banana`. Only the allowed users can play.
-
-Setup in the Discord Developer Portal (your application):
-1. **Activities** > turn on **Enable Activities** (Discord adds a launch command).
-2. **Activities > URL Mappings**: prefix `/`, target `bot-mvm4.onrender.com` (your Render host, no `https://`).
-3. **OAuth2**: copy the **Client Secret** into Render as `DISCORD_CLIENT_SECRET`.
-4. In Discord, open a voice channel, tap the rocket/Activities button and pick July. The bot's page is `/` with `frame_id` in the address; plain `/` still answers 204 for the uptime pinger.
 
 ### Instructions channel
 
@@ -244,7 +229,7 @@ Ask July about your server and he can look: `server_overview` (name, owner, memb
 
 ### Alt account
 
-The second allowed account is your alt. While its **owner access** is on (the default) July treats it exactly like you in DMs, servers and `/ask`: the same memory, instructions, bananas, server tools and asset tools. `/alt on|off|status` turns that access on or off. Only the main account can run it, so the alt can't switch itself back on. When it's off the alt is limited to asset help in its own DMs and `/ask`, and sees none of your memory. The setting is saved in MongoDB (`runtime` collection, id `alt_access`), so it survives restarts. Reminders set from the alt arrive in the main account's DMs.
+The second allowed account is your alt. While its **owner access** is on (the default) July treats it exactly like you in DMs, servers and `/ask`: the same memory, instructions, server tools and asset tools. `/alt on|off|status` turns that access on or off. Only the main account can run it, so the alt can't switch itself back on. When it's off the alt is limited to asset help in its own DMs and `/ask`, and sees none of your memory. The setting is saved in MongoDB (`runtime` collection, id `alt_access`), so it survives restarts. Reminders set from the alt arrive in the main account's DMs.
 
 ### Scheduled messages
 
@@ -252,7 +237,7 @@ Ask July in plain words: "post this in #announcements at 6pm", "send 'maintenanc
 
 ### Every command also works in plain words
 
-Anything a slash command does, July can do from chat or `/ask`: `/time` (world_time), `/alt` (set_alt_access, main account only), `/edit` (edit_asset: rename or change a description), `/banana`, `/list` and `/view`, `/archive` and `/restore`, and `/status` and `/mood` (he reads his own live data). Uploads still use the Upload button.
+Anything a slash command does, July can do from chat or `/ask`: `/time` (world_time), `/alt` (set_alt_access, main account only), `/edit` (edit_asset: rename or change a description), `/list` and `/view`, `/archive` and `/restore`, and `/status` and `/mood` (he reads his own live data). Uploads still use the Upload button.
 
 ### Secret code
 

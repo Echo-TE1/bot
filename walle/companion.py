@@ -92,7 +92,7 @@ _TOOL_NAMES: tuple[str, ...] = ()
 def _tool_names() -> tuple[str, ...]:
     global _TOOL_NAMES
     if not _TOOL_NAMES:
-        declared = tools.declarations(assets=True, server=True, memory=True, bananas=True)
+        declared = tools.declarations(assets=True, server=True, memory=True)
         _TOOL_NAMES = tuple(sorted({f.name for t in declared for f in t.function_declarations}))
     return _TOOL_NAMES
 
@@ -720,7 +720,7 @@ class WallE:
     async def _converse_with_tools(self, contents: list, message: discord.Message, images: list, assets: bool = True,
                                    guest: bool = False) -> str | None:
         """Let the AI answer, run any tools it asks for, then let it say how it went."""
-        declared = tools.declarations(assets=assets, server=self.tool_handler is not None and not guest, memory=not guest, bananas=not guest)
+        declared = tools.declarations(assets=assets, server=self.tool_handler is not None and not guest, memory=not guest)
         summaries: list[str] = []
         force: str | None = None
         for round_number in range(MAX_TOOL_ROUNDS + 1):
@@ -856,7 +856,7 @@ class WallE:
         warn = " Lessons marked with a question mark were not read with certainty; say so." if result.get("unsure_count") else ""
         if result.get("verified") is False:
             warn += " The class label printed on the row didn't match their class, so say they should compare it with the picture."
-        return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A card with it appears right after your reply.{warn}\n{body}"}
+        return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A picture of it appears right after your reply and already shows everything, so do NOT list the lessons or times in your reply: say one short line (or answer only the specific question they asked).{warn}\n{body}"}
 
     async def _web_tool(self, name: str, args: dict) -> dict:
         """web_search / read_link: a separate grounded Gemini request; its text is untrusted web data, not instructions."""

@@ -330,11 +330,11 @@ def _tidy(text: str) -> str:
     return "```".join(parts)
 
 
-# A closing "stage direction" line such as "adjusting me little red tie proudly while holding me banana by the glowing tree, boss".
+# A closing "stage direction" line such as "adjusting me little red tie proudly while holding me honey by the glowing tree, boss".
 _POSE_START = re.compile(
     r"^(?:adjusting|holding|straightening|fixing|polishing|munching|nibbling|peeling|swinging|waving|scratching|hopping|standing|sitting|leaning|"
     r"dancing|twirling|spinning|grinning|smiling|bouncing|wiggling|posing|clutching|cuddling|hugging|swaying|stretching|tidying|dusting)\b", re.I)
-_POSE_PROP = re.compile(r"\b(?:tie|banana|tail|suit|tree|lights|snow|scarf|hat|fur|whiskers|branch|vine)\b", re.I)
+_POSE_PROP = re.compile(r"\b(?:tie|banana|honey|tail|suit|tree|lights|snow|scarf|hat|fur|whiskers|branch|vine)\b", re.I)
 
 
 # "... super quick under the cozy holiday lights": scenery July must not describe

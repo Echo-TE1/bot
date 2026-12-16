@@ -424,9 +424,11 @@ def embed_day(result: dict, when: datetime, heading: str = "Today") -> discord.E
 
 
 async def pictured(embed: discord.Embed, result: dict, when: datetime | None = None) -> dict:
-    """Keyword arguments for send(): the embed with a picture attached, a card for the day `when` or the whole week when it is None.
+    """Keyword arguments for send(): an embed holding only the generated picture (no text), a card for the day `when` or the whole
+    week when it is None.
 
-    A day card isn't drawn for a picture of another week or for a day without lessons, and nothing is attached when the font is missing.
+    A day card isn't drawn for a picture of another week or for a day without lessons, and the picture needs the bundled font.
+    In those cases the text embed is sent instead, so there is always an answer.
     """
     png, name = None, "timetable.png"
     try:
@@ -442,8 +444,9 @@ async def pictured(embed: discord.Embed, result: dict, when: datetime | None = N
         png = None
     if not png:
         return {"embed": embed}
-    embed.set_image(url=f"attachment://{name}")
-    return {"embed": embed, "files": [discord.File(io.BytesIO(png), filename=name)]}
+    only = discord.Embed(color=embed.color)
+    only.set_image(url=f"attachment://{name}")
+    return {"embed": only, "files": [discord.File(io.BytesIO(png), filename=name)]}
 
 
 # ---------------------------------------------------------------- the feature
@@ -915,18 +918,8 @@ class Timetable:
         lessons = [l for d in result["days"] if d["weekday"] == now.weekday() for l in d["lessons"] if l.get("subject")]
         if not lessons and now.weekday() >= 5 and not force:
             return "weekend without lessons"
-        intro = None
-        if lessons:
-            first = lessons[0]
-            prompt = (f"It is the start of your owner's school day. They have {len(lessons)} lesson(s) today and the first is {first['subject']}"
-                      f"{' at ' + first['start'] if first.get('start') else ''}. Write ONE short cheerful line to send before the timetable. "
-                      "Do not list the lessons or repeat the times.")
-            try:
-                intro = await self.voice.generate(prompt, max_tokens=80, max_chars=200, urgent=True)
-            except Exception:
-                intro = None
         try:
-            await channel.send(intro or None, **await pictured(embed_day(result, now), result, now), allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(**await pictured(embed_day(result, now), result, now), allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as exc:
             log.warning("Could not post the timetable (HTTP %s)", exc.status)
             return f"couldn't post (HTTP {exc.status})"
