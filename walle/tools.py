@@ -15,6 +15,7 @@ RESTORE = "restore_asset"
 
 
 SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
+COUNTDOWN_TOOLS = ("set_countdown", "list_countdowns", "remove_countdown", "send_briefing")
 EDIT = "edit_asset"
 TIMETABLE_TOOLS = ("show_timetable", "set_timetable_class", "rescan_timetable", "post_timetable_now")
 UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code")
@@ -377,6 +378,26 @@ def _memory_declarations(string, integer):
                 "minutes_from_now": types.Schema(type=integer, description="Minutes from now"),
                 "at": types.Schema(type=string, description="Their local time, YYYY-MM-DD HH:MM"),
             }, required=["text"])),
+        types.FunctionDeclaration(
+            name="set_countdown",
+            description=("Start (or move) a countdown to a day, like 'winter break is in 7 days' or 'sports day is on 3/14'. July counts the days down in the "
+                         "morning briefing. Give EITHER days_from_now OR date (YYYY-MM-DD, or MM-DD for the next time it comes). Work the date out from today's date "
+                         "in the message, don't ask for it when you can."),
+            parameters=types.Schema(type=obj, properties={
+                "name": types.Schema(type=string, description="What it counts down to, short, e.g. winter break"),
+                "days_from_now": types.Schema(type=integer, description="Days until the day (0 = today)"),
+                "date": types.Schema(type=string, description="The day, YYYY-MM-DD or MM-DD"),
+            }, required=["name"])),
+        types.FunctionDeclaration(
+            name="list_countdowns",
+            description="The owner's countdowns with how many days are left. Use it for 'how many days until winter break'."),
+        types.FunctionDeclaration(
+            name="remove_countdown", description="Remove a countdown by name, or 'all'.",
+            parameters=types.Schema(type=obj, properties={"name": types.Schema(type=string)}, required=["name"])),
+        types.FunctionDeclaration(
+            name="send_briefing",
+            description=("Post the morning briefing right now (countdowns, today's reminders and scheduled posts), the same as /briefing. A card with it follows "
+                         "your reply, so don't repeat the details.")),
         types.FunctionDeclaration(
             name="list_reminders", description="List the owner's pending reminders."),
         types.FunctionDeclaration(

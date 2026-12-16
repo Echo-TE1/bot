@@ -203,6 +203,16 @@ The second allowed user can DM July too. The AI helps them with the group's asse
 
 `/ask` now runs the AI with its tools: it can show, upload (attach a picture or audio file with the `attachment` option), archive and restore assets, and hand out in DMs and the home channel. Answers and cards arrive as follow-ups of the command, so it also works in DMs where the bot isn't a member (user-installed), and with `private` on the cards are private too. The other trusted user gets the assets-only version, with none of the owner's history.
 
+### Countdowns and the morning briefing
+
+Tell July "winter break is in 7 days" (or "sports day is on 3/14") and he starts a countdown, or use `/countdown add name:winter break days:7`
+(`date:` takes `2026-12-25` or `12-25`). `/countdown list` and "how many days until winter break?" show them, `/countdown remove` deletes one. A
+countdown shows "tomorrow" the day before and "today!" on the day, and is dropped the day after.
+
+Every morning, a minute after the timetable picture, July posts a short good-morning line with a card: your countdowns, the reminders due today and
+the scheduled posts going out today. Nothing to list means no post. `/briefing` (or asking July) posts it right now. It goes to the timetable post
+channel, or your DMs if there is none. `WALLE_BRIEFING_HOUR` sets the hour (default: the timetable post hour) and `WALLE_BRIEFING_CHANNEL_ID` the channel.
+
 ### Seasonal events
 
 July notices the date (in the owner's time zone, `OWNER_TZ`) and gets festive. Events: New Year, Lunar New Year, Setsubun, Valentine's, White Day, St. Patrick's, Hanami, April Fools, Easter, Golden Week, Eid al-Fitr and al-Adha, Tanabata, Obon, Halloween, Diwali, Day of the Dead, Shichi-Go-San, Thanksgiving, Hanukkah and Christmas, plus plain winter/spring/summer/autumn flavour (northern hemisphere).

@@ -75,6 +75,8 @@ class WallEConfig:
     timetable_post_channel_id: int  # channel where today's lessons are posted each school day (0 = off)
     timetable_understanding_channel_id: int  # where July writes what he understood for your class (0 = the timetable channel)
     timetable_post_hour: int      # hour (owner's time zone) the daily timetable post goes out
+    briefing_hour: int            # hour the morning briefing goes out, a minute after the timetable (-1 = same hour as the timetable post)
+    briefing_channel_id: int      # where the briefing goes (0 = the timetable post channel, or the owner's DM if there is none)
     voice_channel_id: int       # voice channel July stays in and greets the owner in (0 = off)
 
     @classmethod
@@ -114,5 +116,7 @@ class WallEConfig:
             timetable_post_channel_id=_int("WALLE_TIMETABLE_POST_CHANNEL_ID", 1582018348294607039),
             timetable_understanding_channel_id=_int("WALLE_TIMETABLE_UNDERSTANDING_CHANNEL_ID", 0),
             timetable_post_hour=min(max(int(_num("WALLE_TIMETABLE_POST_HOUR", 7)), 0), 20),
+            briefing_hour=min(max(int(_num("WALLE_BRIEFING_HOUR", -1)), -1), 20),
+            briefing_channel_id=_int("WALLE_BRIEFING_CHANNEL_ID", 0),
             voice_channel_id=_int("WALLE_VOICE_CHANNEL_ID", 1581217241834463242),
         )

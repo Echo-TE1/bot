@@ -23,3 +23,12 @@ FAILURE = [
 ]
 
 BUSY = "whoa too many jobs! try me again in few minutes please"
+
+MORNING = [
+    "good morning boss! me got your day all ready",
+    "morning morning! me been up since the sun and a little honey",
+    "rise and shine boss! here is today",
+    "good morning! me checked everything for you",
+    "wakey wakey! me have your day here",
+    "morning boss! big day today me can feel it",
+]

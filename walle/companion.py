@@ -27,6 +27,7 @@ from google.genai import types
 from .config import OWNER_TZ, WallEConfig
 from . import lines, tools
 from .gemini import GeminiVoice, ToolTurn, WebError
+from .countdowns import Countdowns, phrase as countdown_phrase, target_day
 from .memory import Memory
 from .scheduled import Scheduled
 from .timeparse import when_from_args
@@ -217,6 +218,8 @@ class WallE:
         self.store = StateStore(db.walle_state, owner_id)
         self.memory = Memory(db.walle_memory, db.walle_reminders)
         self.scheduled = Scheduled(db.walle_scheduled)
+        self.countdowns = Countdowns(db.walle_countdowns)
+        self._briefing_task: asyncio.Task | None = None
         self._sched_task: asyncio.Task | None = None
         self.seasons_db = db.walle_seasons
         self._season_task: asyncio.Task | None = None
@@ -368,6 +371,7 @@ class WallE:
                 log.warning("Could not read the alt access setting; leaving it on", exc_info=True)
             await self.store.load()
             await self.memory.load()
+            await self.countdowns.load()
             self._loaded = True
 
     async def on_ready(self):
@@ -388,6 +392,8 @@ class WallE:
             self._sched_task = asyncio.create_task(self._scheduled_loop())
         if self._season_task is None or self._season_task.done():
             self._season_task = asyncio.create_task(self._season_loop())
+        if self._briefing_task is None or self._briefing_task.done():
+            self._briefing_task = asyncio.create_task(self._briefing_loop())
         if self._dm is None:
             try:
                 user = self.bot.get_user(self.owner_id) or await self.bot.fetch_user(self.owner_id)
@@ -400,6 +406,8 @@ class WallE:
             self._reminder_task.cancel()
         if self._season_task:
             self._season_task.cancel()
+        if self._briefing_task:
+            self._briefing_task.cancel()
         await self.voice_presence.stop()
         await self.instructions.stop()
         await self.timetable.stop()
@@ -906,6 +914,8 @@ class WallE:
                         outcome = await self._web_tool(name, args)
                     elif name in tools.SCHEDULE_TOOLS:
                         outcome = await self._schedule_tool(message, name, args)
+                    elif name in tools.COUNTDOWN_TOOLS:
+                        outcome = await self._countdown_tool(message, name, args)
                     else:
                         outcome = await self.tool_handler(message, name, args, images)
                 except Exception:
@@ -1174,6 +1184,125 @@ class WallE:
             except Exception:
                 log.warning("Season loop error", exc_info=True)
                 await asyncio.sleep(1800)
+
+    # --- countdowns and the morning briefing -----------------------------------------
+
+    async def _countdown_tool(self, message, name: str, args: dict) -> dict:
+        today = self.today()
+        if name == "set_countdown":
+            end = target_day(args, today)
+            if end is None:
+                return {"ok": False, "summary": "I need days_from_now (like 7) or a date like 2026-12-25 or 12-25."}
+            result = await self.countdowns.add(args.get("name", ""), end, today)
+            return {"ok": result.startswith("Countdown set"), "summary": result}
+        if name == "list_countdowns":
+            await self.countdowns.purge(today)
+            found = self.countdowns.lines(today)
+            return {"ok": True, "summary": ("Countdowns: " + " | ".join(found)) if found else "No countdowns set."}
+        if name == "remove_countdown":
+            result = await self.countdowns.remove(args.get("name", ""))
+            return {"ok": result.startswith("Removed"), "summary": result}
+        # send_briefing: the card follows the AI's reply
+        built = await self.build_briefing(datetime.now(OWNER_TZ), comment=False)
+        if built is None:
+            return {"ok": True, "summary": "There is nothing to put in the briefing today (no countdowns, reminders or scheduled posts)."}
+        channel = message.channel
+
+        async def send_card():
+            await channel.send(embed=built, allowed_mentions=discord.AllowedMentions.none())
+
+        self.after_reply(message.id, send_card)
+        return {"ok": True, "summary": "The briefing card appears right after your reply, so don't repeat its details: just say a short line of your own."}
+
+    async def build_briefing(self, now: datetime, comment: bool = True) -> discord.Embed | None:
+        """The morning card: countdowns, today's reminders and scheduled posts. None when there is nothing to say."""
+        today = now.date()
+        await self.countdowns.purge(today)
+        counts = self.countdowns.lines(today)
+        reminders = [f"{datetime.fromtimestamp(r['due'], OWNER_TZ):%H:%M} · {r['text']}" for r in self.memory.reminders
+                     if datetime.fromtimestamp(r["due"], OWNER_TZ).date() == today]
+        posts = [f"{datetime.fromtimestamp(s['due'], OWNER_TZ):%H:%M} · #{s['channel_name']}: {s['text'][:50]}" for s in self.scheduled.items
+                 if datetime.fromtimestamp(s["due"], OWNER_TZ).date() == today]
+        if not (counts or reminders or posts):
+            return None
+        embed = discord.Embed(title="🐻 morning briefing", color=0xF1B434)
+        embed.description = now.strftime("%A, %B %d").replace(" 0", " ")
+        if counts:
+            embed.add_field(name="Countdowns", value="\n".join(counts)[:1000], inline=False)
+        if reminders:
+            embed.add_field(name="Reminders today", value="\n".join(reminders)[:1000], inline=False)
+        if posts:
+            embed.add_field(name="Scheduled posts today", value="\n".join(posts)[:1000], inline=False)
+        return embed
+
+    async def briefing_comment(self, now: datetime) -> str:
+        """July's own short good-morning line (a canned one when the AI is unavailable)."""
+        line = None
+        if self.enabled and self.voice and self.voice.available():
+            soonest = next(iter(self.countdowns.lines(now.date())), "")
+            situation = (f"It is {now:%A} morning. Write ONE short in-character good-morning line for the owner (under 120 characters). "
+                         + (f"Their nearest countdown is {soonest}; you may cheer about it. " if soonest else "")
+                         + "The details are shown on a card, so don't list them. Different wording each time.")
+            try:
+                line = await asyncio.wait_for(self.voice.generate(self._wrap(situation), max_tokens=120, temperature=1.0), timeout=10)
+            except Exception:
+                line = None
+        return (line or random.choice(lines.MORNING))[:200]
+
+    async def post_briefing(self, now: datetime | None = None, force: bool = False) -> str:
+        """Send the morning briefing (once per day unless forced). Returns a status line."""
+        now = now or datetime.now(OWNER_TZ)
+        key = f"briefing:{now.date().isoformat()}"
+        if not force:
+            try:
+                await self.seasons_db.insert_one({"_id": key, "at": time.time()})
+            except DuplicateKeyError:
+                return "already sent today"
+            except Exception as exc:
+                log.warning("Could not claim today's briefing (%s)", type(exc).__name__)
+                return "database unavailable"
+        sent = keep = False
+        try:
+            embed = await self.build_briefing(now)
+            if embed is None:
+                keep = True   # nothing to say: stay claimed so the loop doesn't try again every minute
+                return "nothing to say today"
+            target = None
+            channel_id = self.config.briefing_channel_id or self.config.timetable_post_channel_id
+            if channel_id:
+                target = await self._home_channel(channel_id)
+            target = target or self._dm
+            if target is None:
+                return "no channel to send it to"
+            comment = await self.briefing_comment(now)
+            await target.send(comment, embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            sent = True
+            return "sent"
+        except discord.HTTPException as exc:
+            log.warning("Could not send the morning briefing (HTTP %s)", exc.status)
+            return f"Discord refused it (HTTP {exc.status})"
+        finally:
+            if not sent and not keep and not force:
+                try:
+                    await self.seasons_db.delete_one({"_id": key})   # try again next minute (unless there was simply nothing to say)
+                except Exception:
+                    pass
+
+    async def _briefing_loop(self):
+        await asyncio.sleep(45)
+        while True:
+            try:
+                now = datetime.now(OWNER_TZ)
+                hour = self.config.briefing_hour if self.config.briefing_hour >= 0 else self.config.timetable_post_hour
+                due = (now.hour == hour and now.minute >= 1) or hour < now.hour < hour + 3
+                if due and self.enabled:
+                    await self.post_briefing(now)
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("Briefing loop error", exc_info=True)
+                await asyncio.sleep(60)
 
     async def _deliver_reminder(self, item: dict):
         late = time.time() - item["due"]

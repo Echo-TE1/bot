@@ -13,6 +13,7 @@ from discord import app_commands
 from . import lines
 from .companion import human_duration
 from .config import OWNER_TZ
+from .countdowns import target_day
 
 WALLE_YELLOW = 0xF2B33D
 FOOTER = "July"
@@ -262,6 +263,42 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         else:
             body = f"{names} has **limited access**: only asset help in their own DMs and `/ask`. Nothing of yours is shared with them."
         await i.followup.send(embed=card("🐻 Alt access: " + ("on" if walle.alt_access else "off"), body), ephemeral=True)
+
+    @tree.command(name="countdown", description="Count down the days to something (winter break, a trip, sports day...)")
+    @everywhere
+    @app_commands.describe(action="add: start one. list: show them. remove: delete one", name="What it counts down to",
+                           days="Days from today (add)", date="Or the day itself, like 2026-12-25 or 12-25 (add)")
+    async def countdown(i: discord.Interaction, action: typing.Literal["add", "list", "remove"] = "list", name: str | None = None,
+                        days: app_commands.Range[int, 0, 3650] | None = None, date: str | None = None):
+        if not await authorized(i):
+            return
+        today = walle.today()
+        if action == "add":
+            end = target_day({"days_from_now": days, "date": date}, today)
+            if not name or end is None:
+                await i.followup.send(embed=card("Need a name and a day", "Give `name` and either `days` or `date` (like `2026-12-25`)."), ephemeral=True)
+                return
+            result = await walle.countdowns.add(name, end, today)
+        elif action == "remove":
+            result = await walle.countdowns.remove(name or "")
+        else:
+            await walle.countdowns.purge(today)
+            found = walle.countdowns.lines(today)
+            await i.followup.send(embed=card("🐻 Countdowns", "\n".join(found) if found else "No countdowns yet. Add one with `/countdown add`."), ephemeral=True)
+            return
+        await i.followup.send(embed=card("🐻 Countdowns", result), ephemeral=True)
+
+    @tree.command(name="briefing", description="Post the morning briefing now")
+    @everywhere
+    async def briefing(i: discord.Interaction):
+        if not await authorized(i):
+            return
+        now = datetime.now(OWNER_TZ)
+        embed = await walle.build_briefing(now)
+        if embed is None:
+            await i.followup.send(embed=card("🐻 Briefing", "Nothing to put in it today: no countdowns, reminders or scheduled posts."), ephemeral=True)
+            return
+        await i.followup.send(await walle.briefing_comment(now), embed=embed)
 
     @tree.command(name="mood", description="Show July's current mood")
     @everywhere
