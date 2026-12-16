@@ -6,6 +6,7 @@ waits on the database.
 """
 
 import logging
+import re
 import time
 import uuid
 from datetime import datetime
@@ -25,6 +26,7 @@ class Memory:
         self.reminders_db = reminders_collection
         self.notes: list[dict] = []        # {"_id", "text", "at"}
         self.reminders: list[dict] = []    # {"_id", "text", "due", "at"}; only pending ones
+        self.last_reminder_text = ""        # the newest reminder set or delivered, so "remind me that again" has something to point at
 
     async def load(self):
         try:
@@ -75,17 +77,25 @@ class Memory:
 
     # --- reminders ---------------------------------------------------------------
 
+    VAGUE_REMINDER = re.compile(r"^(?:(?:remind(?:er)?|do|set)\s+)?(?:me\s+)?(?:that|it|this|the same|same|again|that one|the same thing)(?:\s+(?:again|one|too|later))?[.!?]*$", re.I)
+
     async def add_reminder(self, text: str, due: float) -> str:
         text = " ".join(str(text or "").split())[:MAX_REMINDER_CHARS]
         now = time.time()
-        if len(text) < 2:
+        if self.VAGUE_REMINDER.match(text) and self.last_reminder_text:
+            text = self.last_reminder_text   # "remind me that again" means the reminder that just went off, not the words "that again"
+        if len(text) < 2 or self.VAGUE_REMINDER.match(text):
             return "What should the reminder say?"
+        for r in self.reminders:
+            if r["text"].lower() == text.lower() and now - r.get("at", 0) < 90:
+                return "Reminder set."   # the same request twice in a row (the AI called the tool twice) must not make two
         if due <= now - 5:
             return "That time has already passed."
         if due > now + MAX_DELAY_DAYS * 86400:
             return "That's more than a year away; pick something closer."
         if len(self.reminders) >= MAX_REMINDERS:
             return "Too many reminders pending; cancel some first."
+        self.last_reminder_text = text
         item = {"_id": uuid.uuid4().hex[:10], "text": text, "due": due, "at": now}
         self.reminders = sorted(self.reminders + [item], key=lambda r: r["due"])
         try:
@@ -125,6 +135,7 @@ class Memory:
         if not due:
             return []
         self.reminders = [r for r in self.reminders if r["due"] > now]
+        self.last_reminder_text = due[-1]["text"]
         try:
             for item in due:
                 await self.reminders_db.delete_one({"_id": item["_id"]})

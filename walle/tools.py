@@ -373,7 +373,7 @@ def _memory_declarations(string, integer):
             description=("Set a reminder that messages the owner at a time. Give EITHER minutes_from_now OR at (their local time as YYYY-MM-DD HH:MM, 24-hour). "
                          "Work times out from the owner's local time given in the message. Don't ask for a time you can reasonably work out."),
             parameters=types.Schema(type=obj, properties={
-                "text": types.Schema(type=string, description="What to remind them about, short"),
+                "text": types.Schema(type=string, description="What to remind them about, short, in plain words. Never just \"that\", \"it\" or \"again\": work out what they mean from the conversation (for \"remind me that again\" use the text of the reminder that just came)"),
                 "minutes_from_now": types.Schema(type=integer, description="Minutes from now"),
                 "at": types.Schema(type=string, description="Their local time, YYYY-MM-DD HH:MM"),
             }, required=["text"])),
