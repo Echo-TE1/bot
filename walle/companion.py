@@ -103,6 +103,18 @@ _TT_NOT = {"scheduled", "scheduling", "scheduler", "timetabled"}
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
+_LESSON_LINE = re.compile(r"^\s*(?:[-•*·]\s*)?(?:\(?\d{1,2}\s*[).:：]|period\s*\d|\d{1,2}\s*限|\d{1,2}:\d{2})", re.I)
+
+
+def _without_lesson_list(text: str | None) -> str | None:
+    """Drop lines that list lessons ("1) maths", "• 2) science", "09:00 english") from a reply that comes with the timetable picture."""
+    if not text:
+        return text
+    kept = [line for line in text.split("\n") if not _LESSON_LINE.match(line)]
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+    return cleaned or text if len(kept) == len(text.split("\n")) else (cleaned or "here you go boss")
+
+
 def _request_text(message) -> str:
     """What the owner typed (the question of /ask, or the message content)."""
     for attr in ("question", "content"):
@@ -810,7 +822,8 @@ class WallE:
         if day is None:
             return await self._converse_rounds(contents, message, images, assets, guest)
         self._tt_shown.discard(message.id)
-        return await self._converse_rounds(contents, message, images, assets, guest, force_first="show_timetable")
+        reply = await self._converse_rounds(contents, message, images, assets, guest, force_first="show_timetable")
+        return _without_lesson_list(reply)
 
     async def _converse_rounds(self, contents: list, message: discord.Message, images: list, assets: bool = True,
                                guest: bool = False, force_first: str | None = None) -> str | None:
@@ -953,7 +966,11 @@ class WallE:
         warn = " Lessons marked with a question mark were not read with certainty; say so." if result.get("unsure_count") else ""
         if result.get("verified") is False:
             warn += " The class label printed on the row didn't match their class, so say they should compare it with the picture."
-        return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A picture of it appears right after your reply and already shows everything, so do NOT list the lessons or times in your reply: write your own short comment in your usual style, like a cheerful remark about their day (or answer only the specific question they asked).{warn}\n{body}"}
+        if wants_timetable(_request_text(message)) is not None:
+            # A plain "show me my timetable": the AI isn't given the lessons at all, so it can only comment, never list them.
+            return {"ok": True, "summary": (f"The timetable picture for {tt._title(result)} is sent right after your reply. Reply with ONLY a short comment of your own in "
+                                            f"your usual style (a cheerful remark about their day). Do not mention any lessons, subjects, periods or times.{warn}")}
+        return {"ok": True, "summary": f"Timetable for {tt._title(result)} ({source}). A picture of it appears right after your reply and already shows everything, so do NOT list the lessons or times in your reply: answer only the specific question they asked.{warn}\n{body}"}
 
     async def _web_tool(self, name: str, args: dict) -> dict:
         """web_search / read_link: a separate grounded Gemini request; its text is untrusted web data, not instructions."""
