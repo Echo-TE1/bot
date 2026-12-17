@@ -3,7 +3,7 @@
 Every message the owner posts there is kept in mind in all chats. July reads the channel itself (no database):
 it scans the recent messages on start and whenever Discord reconnects, then follows new, edited and deleted messages live.
 Delete a message and the instruction is gone; edit it and the instruction changes.
-A saved message gets a 🐻 reaction; if it can't be saved July says so in the channel.
+A saved message gets a 🌱 reaction; if it can't be saved July says so in the channel.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import discord
 
 log = logging.getLogger("walle.instructions")
 
-REACTION = "🐻"
+REACTION = "🌱"
 SCAN_LIMIT = 100          # newest messages read when scanning
 MAX_ITEMS = 40            # instructions kept in mind at once
 MAX_ITEM_CHARS = 1000     # one instruction

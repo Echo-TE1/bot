@@ -229,7 +229,7 @@ July answers anything (explanations, code, writing, Roblox, planning, advice, br
 
 Messages the owner posts in channel `WALLE_INSTRUCTIONS_CHANNEL_ID` are standing instructions July keeps in mind in every chat. He reads the channel himself (the newest 100 messages on start, every 10 minutes and after a reconnect) and follows new, edited and deleted messages live, so nothing is stored in MongoDB. Delete a message and the instruction is forgotten; edit it and it changes.
 
-- A saved message gets a 🐻 reaction. If it can't be saved (empty, over 1000 characters, or the 40-instruction / 6000-character memory is full) July replies in the channel with `save failed: ...`.
+- A saved message gets a 🌱 reaction. If it can't be saved (empty, over 1000 characters, or the 40-instruction / 6000-character memory is full) July replies in the channel with `save failed: ...`.
 - Needs View Channel, Read Message History, Add Reactions and Send Messages in that channel, and the Message Content intent.
 - Only the allowed users' messages count. Instructions apply to the owner's chats and to the alt while its owner access is on.
 

@@ -816,7 +816,7 @@ class Timetable:
                 await message.channel.send(f"scanned! i wrote the whole week for {_title(result)}{where}", reference=message,
                                            mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             try:
-                await message.add_reaction("🐻")
+                await message.add_reaction("🌱")
             except discord.HTTPException:
                 pass
         except (VisionError, ValueError) as exc:

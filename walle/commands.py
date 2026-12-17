@@ -262,7 +262,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             body = f"{names} has **owner access**: July talks to them like you, with memory, server tools and everything."
         else:
             body = f"{names} has **limited access**: only asset help in their own DMs and `/ask`. Nothing of yours is shared with them."
-        await i.followup.send(embed=card("🐻 Alt access: " + ("on" if walle.alt_access else "off"), body), ephemeral=True)
+        await i.followup.send(embed=card("🌱 Alt access: " + ("on" if walle.alt_access else "off"), body), ephemeral=True)
 
     @tree.command(name="countdown", description="Count down the days to something (winter break, a trip, sports day...)")
     @everywhere
@@ -284,9 +284,9 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         else:
             await walle.countdowns.purge(today)
             found = walle.countdowns.lines(today)
-            await i.followup.send(embed=card("🐻 Countdowns", "\n".join(found) if found else "No countdowns yet. Add one with `/countdown add`."), ephemeral=True)
+            await i.followup.send(embed=card("🌱 Countdowns", "\n".join(found) if found else "No countdowns yet. Add one with `/countdown add`."), ephemeral=True)
             return
-        await i.followup.send(embed=card("🐻 Countdowns", result), ephemeral=True)
+        await i.followup.send(embed=card("🌱 Countdowns", result), ephemeral=True)
 
     @tree.command(name="briefing", description="Post the morning briefing now")
     @everywhere
@@ -296,7 +296,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         now = datetime.now(OWNER_TZ)
         embed = await walle.build_briefing(now)
         if embed is None:
-            await i.followup.send(embed=card("🐻 Briefing", "Nothing to put in it today: no countdowns, reminders or scheduled posts."), ephemeral=True)
+            await i.followup.send(embed=card("🌱 Briefing", "Nothing to put in it today: no countdowns, reminders or scheduled posts."), ephemeral=True)
             return
         await i.followup.send(await walle.briefing_comment(now), embed=embed)
 
@@ -306,7 +306,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         if not await authorized(i):
             return
         if not walle.mood:
-            await i.followup.send(embed=card("🐻 Mood: unknown", "July's brain isn't connected."), ephemeral=True)
+            await i.followup.send(embed=card("🌱 Mood: unknown", "July's brain isn't connected."), ephemeral=True)
             return
         m = walle.mood.describe()
         e = card(f"{m['emoji']} July is feeling {m['label']}")
@@ -324,7 +324,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         if not await authorized(i):
             return
         bot = i.client
-        e = card("🐻 July status")
+        e = card("🌱 July status")
         e.add_field(name="Uptime", value=human_duration(time.time() - STARTED))
         e.add_field(name="Ping", value=f"{round(bot.latency * 1000)} ms" if bot.latency == bot.latency else "—")
         e.add_field(name="Servers", value=str(len(bot.guilds)))

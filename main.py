@@ -340,7 +340,7 @@ async def walle_welcome(guild: discord.Guild):
 
     for _, channel in candidates[:3]:
         try:
-            e = discord.Embed(title="🐻 July online", description="July here. Ready for work.", color=WALLE_YELLOW)
+            e = discord.Embed(title="🌱 July online", description="July here. Ready for work.", color=WALLE_YELLOW)
             await channel.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
             return
         except discord.HTTPException:
