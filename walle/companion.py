@@ -115,7 +115,7 @@ def _without_lesson_list(text: str | None) -> str | None:
     if len(kept) != len(text.split("\n")) and sum(bool(re.match(r"\s*[-•*·]\s", l)) for l in kept) < 3:
         kept = [re.sub(r"^(\s*)[-•*·]\s+", r"\1", l) for l in kept]   # a stray leftover bullet line isn't a list any more
     cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
-    return cleaned or text if len(kept) == len(text.split("\n")) else (cleaned or "here you go boss")
+    return cleaned or text if len(kept) == len(text.split("\n")) else (cleaned or "Here you go.")
 
 
 def _request_text(message) -> str:
@@ -759,7 +759,7 @@ class WallE:
         log.info("Sending the timetable picture directly (the AI's tool call didn't produce one)")
         if not await self.send_timetable_now(message.channel, day, message.id):
             try:
-                await message.channel.send("i could not make the timetable picture, check the log channel for why",
+                await message.channel.send("I couldn't make the timetable picture. Check the log channel for why.",
                                            allowed_mentions=discord.AllowedMentions.none())
             except Exception:
                 pass
@@ -895,7 +895,7 @@ class WallE:
                 elif isinstance(result, str):
                     rest, stray = _strip_tool_json(result)
                     # Still typed instead of called and nothing ran: don't claim success.
-                    result = "oops that did not go through. say it again?" if stray and not summaries else rest
+                    result = "That didn't go through. Say it again?" if stray and not summaries else rest
                 return result or (" ".join(summaries)[: self.config.chat_reply_chars] or None)
             responses = []
             for name, args in result.calls:

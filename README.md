@@ -47,7 +47,7 @@ Only the two user IDs in `ALLOWED` (in `main.py`) can use commands. The bot neve
 | `/server` | Find a public Roblox server for a game (name, Place ID or link). Shows players, FPS and a join link. Roblox doesn't publish server regions, so location is always shown as unknown and the region option can't filter. |
 | `/time` | Time in any timezone (`tokyo`, `Europe/London`, `PST`, `UTC+9`) |
 
-The AI's character is **July** (a tiny baby bear in a suit: silly, loyal and eager to help), defined in `walle/personality.md`. Edit that file or set `WALLE_PERSONALITY` to change it.
+The AI's character is **July**, a sharp, dry-witted but loyal assistant (think a scrappy engineer with a soft spot for his people) who writes in normal, correct English. It is defined in `walle/personality.md`. Edit that file or set `WALLE_PERSONALITY` to change it.
 
 - **Themed command replies.** When a command succeeds or fails (uploads, edits, `/server`, errors, moderation results), the reply ends with a short, varied in-character line. If Gemini is off or busy, a random line from `walle/lines.py` is used instead, so replies stay on theme.
 - **Live bot data.** July can see real numbers from the bot's database when you chat or use `/ask`: assets uploaded, approved, rejected and awaiting moderation, uploads still processing, failed uploads, this month's upload usage and the most recent uploads. Ask things like "how many assets have you uploaded?" or "what's still uploading?".
@@ -291,4 +291,4 @@ Roblox's API can't switch on Open Use, so `/pending` lists the approved assets y
 
 ### Mascot
 
-July is a baby bear in a tiny suit (🐻). Short replies never get bullet dots: dashes are only kept for real lists of 3 or more.
+July writes in plain, correct English. Short replies never get bullet dots: dashes are only kept for real lists of 3 or more.

@@ -1,34 +1,34 @@
 """Fallback reactions used when Gemini is unavailable. Same voice as walle/personality.md."""
 
 SUCCESS = [
-    "yay it work! me get honey now?",
-    "all done! me did it! you see?",
-    "finished! best job ever",
-    "done! me very proud very very proud",
-    "ta da! easy peasy",
-    "it worked! me wanna dance but me break stuff",
-    "mission done! more jobs please",
-    "success! me deserve snack for that one",
+    "Done.",
+    "All set.",
+    "Finished. That went cleanly.",
+    "Done. Easier than expected.",
+    "That's handled.",
+    "Done and dusted.",
+    "Sorted.",
+    "Done. What's next?",
 ]
 
 FAILURE = [
-    "oopsie that no work! fixing fixing",
-    "uh oh wrong button! me try again",
-    "it broke! not me fault! maybe little me fault",
-    "aw it fail! me try different way",
-    "oh no! okay okay! trying again",
-    "that no go right! me on it boss",
-    "hm stuck! wait little and me fix",
-    "oops that one run away! retrying",
+    "That didn't work. Trying another way.",
+    "That failed. Looking into it.",
+    "Hit a snag. Retrying.",
+    "It didn't go through. I'll try something else.",
+    "Something broke. Working on it.",
+    "That one fought back. Retrying.",
+    "Not yet. Give me a moment.",
+    "Failed on the first try. Adjusting.",
 ]
 
-BUSY = "whoa too many jobs! try me again in few minutes please"
+BUSY = "Too many requests at once. Try me again in a few minutes."
 
 MORNING = [
-    "good morning boss! me got your day all ready",
-    "morning morning! me been up since the sun and a little honey",
-    "rise and shine boss! here is today",
-    "good morning! me checked everything for you",
-    "wakey wakey! me have your day here",
-    "morning boss! big day today me can feel it",
+    "Good morning. Here's today.",
+    "Morning. Everything's lined up for you.",
+    "Good morning. Let's get through it.",
+    "Morning. Here's what's on.",
+    "Good morning. Big day ahead.",
+    "Morning. I've checked everything.",
 ]

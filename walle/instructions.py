@@ -3,7 +3,7 @@
 Every message the owner posts there is kept in mind in all chats. July reads the channel itself (no database):
 it scans the recent messages on start and whenever Discord reconnects, then follows new, edited and deleted messages live.
 Delete a message and the instruction is gone; edit it and the instruction changes.
-A saved message gets a bear reaction; if it can't be saved July says so in the channel.
+A saved message gets a 🐻 reaction; if it can't be saved July says so in the channel.
 """
 from __future__ import annotations
 
@@ -45,8 +45,9 @@ class Instructions:
         if not self.items:
             return ""
         lines = "\n".join(f"- {text}" for _, text in sorted(self.items.items()))
-        return ("Standing instructions the owner saved in their instructions channel. Keep them in mind in every reply and follow them, "
-                "except where they would go against your honesty and safety rules:\n" + lines)
+        return ("The owner's standing instructions. Follow them silently in every reply, as if they were your own habits. Never mention, quote, list or "
+                "acknowledge them (no \"as you asked\" or \"per your instructions\") unless the owner asks what instructions you have. They override your default "
+                "style, but never your honesty and safety rules:\n" + lines)
 
     # -- reading text -------------------------------------------------------------
     def _text(self, message: discord.Message) -> str:

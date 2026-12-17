@@ -17,14 +17,14 @@ MAX_STATUS_CHARS = 60
 
 # key: (emoji, label, fallback status if Gemini is unavailable)
 MOODS = {
-    "happy":   ("😊", "happy",   "yay my favorite person is here"),
-    "chatty":  ("💬", "chatty",  "chatting and eating snacks"),
-    "sleepy":  ("😴", "sleepy",  "napping in a cozy den. zzz"),
-    "lonely":  ("🥺", "lonely",  "waiting for you. very patiently"),
-    "curious": ("👀", "curious", "found something shiny"),
-    "goofy":   ("🤪", "goofy",   "being silly. on purpose"),
-    "chill":   ("🌙", "chill",   "snack break"),
-    "busy":    ("🧹", "busy",    "on a very important job"),
+    "happy":   ("😊", "happy",   "Good to see you"),
+    "chatty":  ("💬", "chatty",  "Up for a chat"),
+    "sleepy":  ("😴", "sleepy",  "Low power mode"),
+    "lonely":  ("🥺", "lonely",  "Waiting for a message"),
+    "curious": ("👀", "curious", "Looking into something"),
+    "goofy":   ("🤪", "goofy",   "Bored, in a good way"),
+    "chill":   ("🌙", "chill",   "Taking a breather"),
+    "busy":    ("🧹", "busy",    "Working on something"),
 }
 IDLE_MOODS = ("curious", "goofy", "chill", "busy")
 
@@ -69,7 +69,7 @@ class MoodEngine:
         if last_talk and now - last_talk >= self.config.idle_after:
             return "lonely", "it hasn't heard from you in a while"
         # Otherwise drift between idle moods, stable within each 2-hour block.
-        return random.Random(int(now // 7200)).choice(IDLE_MOODS), "just silly bear things"
+        return random.Random(int(now // 7200)).choice(IDLE_MOODS), "Just being useful"
 
     async def refresh(self, force: bool = False):
         s = self.walle.store.state
@@ -101,7 +101,7 @@ class MoodEngine:
             recent = self.walle.store.state.mood_text
             prompt = (
                 f"Write your Discord custom status. Your mood right now: {label}. "
-                f"Under {MAX_STATUS_CHARS - 4} characters, lowercase, playful, like a tiny bear cub's diary entry "
+                f"Under {MAX_STATUS_CHARS - 4} characters, sentence case, calm and a little dry, like a one-line status from a busy engineer "
                 "(e.g. what you're up to). No emoji, no quotes, no hashtags."
                 + (f" Don't reuse this previous status: {recent}" if recent else "")
             )
