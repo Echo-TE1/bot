@@ -85,7 +85,7 @@ Limitations:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | Required; July is off without it |
-| `GEMINI_MODEL` / `GEMINI_MODEL_2` / `GEMINI_MODEL_3` | `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-3.8-flash` | 3-tier fallback. If a tier is rate limited, down, or returns nothing, the next one answers (same July persona). A failed tier rests 30 s–1 h depending on the error. |
+| `GEMINI_MODEL` / `GEMINI_MODEL_2` / `GEMINI_MODEL_3` / `GEMINI_MODEL_4` | `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-3.8-flash` / `gemini-2.5-flash` | 4-model fallback. If a tier is rate limited, down, or returns nothing, the next one answers (same July persona). A failed tier rests 30 s–1 h depending on the error. |
 | `WALLE_HOME_CHANNEL_ID` | `1580052122949390357` | Server channel where July reads your messages without a ping and reacts when you start typing (0 = off) |
 | `WALLE_ENABLED` | `true` | Master switch |
 | `WALLE_TYPING_ENABLED` | `true` | Typing detection |

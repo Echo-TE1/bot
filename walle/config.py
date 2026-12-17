@@ -50,7 +50,7 @@ class WallEConfig:
     typing_enabled: bool
     presence_enabled: bool
     gemini_api_key: str
-    gemini_models: tuple[str, ...]  # 3-tier fallback, best first
+    gemini_models: tuple[str, ...]  # fallback chain, best first (a model that fails or is rate limited hands over to the next)
     personality: str
     min_absence: float          # seconds offline before a return counts as a new session
     typing_cooldown: float      # seconds between typing reactions
@@ -91,6 +91,7 @@ class WallEConfig:
                 os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite",
                 os.getenv("GEMINI_MODEL_2", "").strip() or "gemini-3.1-flash-lite",
                 os.getenv("GEMINI_MODEL_3", "").strip() or "gemini-3.8-flash",
+                os.getenv("GEMINI_MODEL_4", "").strip() or "gemini-2.5-flash",     # an older model family: it has its own quota, so it still answers when the newer ones are all limited
             ),
             personality=_personality(),
             min_absence=_num("WALLE_MIN_ABSENCE_SECONDS", 60),

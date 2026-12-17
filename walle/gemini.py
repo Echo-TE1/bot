@@ -33,7 +33,7 @@ class ToolTurn:
 
 
 class GeminiVoice:
-    """Generates July lines with a 3-tier model fallback.
+    """Generates July lines with a multi-model fallback (best first).
 
     Tiers are tried in order. A tier that fails (rate limit, outage, bad model name, timeout
     or empty answer) is put on a cooldown and the next tier answers instead. Every tier gets
@@ -46,7 +46,7 @@ class GeminiVoice:
         self._api_key = api_key
         self._closed = False
         self.client = genai.Client(api_key=api_key)
-        self.models = [m for i, m in enumerate(models) if m and m not in models[:i]][:3]
+        self.models = [m for i, m in enumerate(models) if m and m not in models[:i]][:6]
         self.system_instruction = system_instruction
         self.min_interval = min_interval
         self.daily_limit = daily_limit
