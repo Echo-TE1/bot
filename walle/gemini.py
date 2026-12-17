@@ -55,6 +55,7 @@ class GeminiVoice:
         self._lock = asyncio.Lock()
         self._last_call = 0.0
         self._blocked_until: dict[str, float] = {}
+        self._slow_until: dict[str, float] = {}
         self._day = ""
         self._calls_today = 0
 
@@ -126,61 +127,106 @@ class GeminiVoice:
                 return ToolTurn([(c.name, dict(c.args or {})) for c in calls], response.candidates[0].content)
         return clean(response.text, max_chars)
 
+    HEDGE_AFTER = 8.0        # seconds a chat reply waits on one model before the next one starts too (first answer wins)
+    HEDGE_AFTER_TOOLS = 12.0
+    SLOW_PENALTY = 45.0      # a model that lost to a later one because it was slow is tried last for this long
+
+    async def _attempt(self, tier: int, model: str, contents, max_tokens: int, temperature: float, tools, max_chars, force_tool):
+        """One model's try: the answer, or None after cooling the model down. Never raises (except for being cancelled)."""
+        self._last_call = time.monotonic()
+        self._calls_today += 1
+        try:
+            return await self._ask(model, contents, max_tokens, temperature, tools, max_chars, force_tool)
+        except errors.APIError as exc:
+            code = exc.code or 0
+            detail = " ".join(str(getattr(exc, "message", "") or "").split())[:200]
+            if code == 400 and tools:
+                # Our tool list was rejected, not the model. Say so, and answer this turn without tools
+                # instead of shutting the model off for an hour.
+                log.warning("Gemini tier %s (%s) rejected the tool list (HTTP 400: %s); answering without tools", tier, model, detail)
+                try:
+                    return await self._ask(model, contents, max_tokens, temperature, None, max_chars)
+                except Exception:
+                    return None
+            # 429 quota/rate limit and 5xx outages are temporary; 404 and 403 mean a bad model name or key.
+            backoff = 300 if code == 429 else 60 if code >= 500 else 3600 if code in (403, 404) else 600 if code == 400 else 30
+            self._block(model, backoff)
+            log.warning("Gemini tier %s (%s) failed with HTTP %s; cooling down %ss%s", tier, model, code, backoff,
+                        f" ({detail})" if detail else "")
+        except Exception as exc:
+            self._block(model, 30)
+            log.warning("Gemini tier %s (%s) failed (%s)", tier, model, type(exc).__name__)
+        return None
+
     async def generate(self, contents, *, max_tokens: int = 120, temperature: float = 1.0, tools=None, urgent: bool = False, max_chars: int | None = None,
                        force_tool: str | None = None):
-        """A line of text, or a ToolTurn when `tools` were given and the model wants to call one. None if no tier answered."""
+        """A line of text, or a ToolTurn when `tools` were given and the model wants to call one. None if no tier answered.
+
+        Chat replies (urgent) don't queue behind background lines and don't wait for a slow model: if one hasn't answered in a few
+        seconds the next model is asked as well and whichever answers first is used. A model that fails is replaced at once.
+        """
         # Thinking models spend output tokens on reasoning; too small a cap leaves an empty answer.
         max_tokens = max(max_tokens, 256)
-        async with self._lock:
-            if not self.available():
-                log.info("Gemini skipped: every tier is cooling down or the daily limit is reached")
-                return None
-            wait = self.min_interval - (time.monotonic() - self._last_call)
-            if wait > 0 and not urgent:  # chat replies never wait; only background lines (mood, status) are spaced out
-                await asyncio.sleep(wait)
-            for tier, model in enumerate(self.models, 1):
-                if not self.tier_available(model):
+        if not self.available():
+            log.info("Gemini skipped: every tier is cooling down or the daily limit is reached")
+            return None
+        if not urgent:   # background lines (mood, status) are spaced out one at a time; chat replies never wait for them
+            async with self._lock:
+                wait = self.min_interval - (time.monotonic() - self._last_call)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                return await self._run_tiers(contents, max_tokens, temperature, tools, max_chars, force_tool, hedge=None)
+        return await self._run_tiers(contents, max_tokens, temperature, tools, max_chars, force_tool,
+                                     hedge=self.HEDGE_AFTER_TOOLS if tools else self.HEDGE_AFTER)
+
+    async def _run_tiers(self, contents, max_tokens, temperature, tools, max_chars, force_tool, hedge: float | None):
+        # Models that were slow recently go last; the others keep their order.
+        order = [(t, m) for t, m in enumerate(self.models, 1) if self.tier_available(m)]
+        order.sort(key=lambda tm: self._slow(tm[1]))   # stable: slow ones last, the rest keep their order
+        running: dict[asyncio.Task, tuple[int, str]] = {}
+        index = 0
+
+        def launch() -> bool:
+            nonlocal index
+            if index >= len(order) or self._calls_today >= self.daily_limit:
+                return False
+            tier, model = order[index]
+            index += 1
+            running[asyncio.ensure_future(self._attempt(tier, model, contents, max_tokens, temperature, tools, max_chars, force_tool))] = (tier, model)
+            return True
+
+        try:
+            launch()
+            while running:
+                more = index < len(order) and hedge is not None
+                done, _ = await asyncio.wait(list(running), timeout=hedge if more else None, return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    log.info("Gemini model %s is slow; asking the next model as well", next(iter(running.values()))[1])
+                    launch()
                     continue
-                if self._calls_today >= self.daily_limit:
-                    break
-                self._last_call = time.monotonic()
-                self._calls_today += 1
-                try:
-                    line = await self._ask(model, contents, max_tokens, temperature, tools, max_chars, force_tool)
-                except errors.APIError as exc:
-                    code = exc.code or 0
-                    detail = " ".join(str(getattr(exc, "message", "") or "").split())[:200]
-                    if code == 400 and tools:
-                        # Our tool list was rejected, not the model. Say so, and answer this turn without tools
-                        # instead of shutting the model off for an hour.
-                        log.warning("Gemini tier %s (%s) rejected the tool list (HTTP 400: %s); answering without tools", tier, model, detail)
-                        try:
-                            line = await self._ask(model, contents, max_tokens, temperature, None, max_chars)
-                        except Exception:
-                            line = None
-                        if line:
-                            self.last_model = model
-                            return line
+                for task in done:
+                    tier, model = running.pop(task)
+                    line = task.result()
+                    if not line:
+                        if line is not None:   # None means _attempt already said why it failed
+                            log.warning("Gemini tier %s (%s) returned nothing; trying the next tier", tier, model)
                         continue
-                    # 429 quota/rate limit and 5xx outages are temporary; 404 and 403 mean a bad model name or key.
-                    backoff = 300 if code == 429 else 60 if code >= 500 else 3600 if code in (403, 404) else 600 if code == 400 else 30
-                    self._block(model, backoff)
-                    log.warning("Gemini tier %s (%s) failed with HTTP %s; cooling down %ss%s", tier, model, code, backoff,
-                                f" ({detail})" if detail else "")
-                    continue
-                except Exception as exc:
-                    self._block(model, 30)
-                    log.warning("Gemini tier %s (%s) failed (%s)", tier, model, type(exc).__name__)
-                    continue
-                if not line:
-                    log.warning("Gemini tier %s (%s) returned nothing; trying the next tier", tier, model)
-                    continue
-                if tier > 1 or self.last_model not in (None, model):
-                    log.info("Gemini answered from tier %s (%s)", tier, model)
-                self.last_model = model
-                return line
+                    for slower in running.values():   # still running = slower than the winner: try it last for a while
+                        self._slow_until[slower[1]] = time.monotonic() + self.SLOW_PENALTY
+                    if tier > 1 or self.last_model not in (None, model):
+                        log.info("Gemini answered from tier %s (%s)", tier, model)
+                    self.last_model = model
+                    return line
+                if not running:
+                    launch()
             log.warning("All Gemini tiers failed")
             return None
+        finally:
+            for task in running:
+                task.cancel()
+
+    def _slow(self, model: str) -> bool:
+        return time.monotonic() < self._slow_until.get(model, 0.0)
 
     async def vision_json(self, parts: list, schema: types.Schema, instruction: str, *, temperature: float = 0.0, max_tokens: int = 16000, timeout: float = 120) -> dict:
         """Read pictures and answer as JSON matching `schema` (no persona, no length cap). The strongest models are tried first.
