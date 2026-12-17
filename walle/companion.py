@@ -1225,7 +1225,7 @@ class WallE:
                  if datetime.fromtimestamp(s["due"], OWNER_TZ).date() == today]
         if not (counts or reminders or posts):
             return None
-        embed = discord.Embed(title="🌱 Morning briefing", color=0xF1B434)
+        embed = discord.Embed(title="🌱 Morning briefing", color=0x49365B)
         embed.description = now.strftime("%A, %B %d").replace(" 0", " ")
         if counts:
             embed.add_field(name="Countdowns", value="\n".join(counts)[:1000], inline=False)

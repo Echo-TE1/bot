@@ -389,7 +389,7 @@ def _title(result: dict) -> str:
 
 
 def embed_week(result: dict, source: str = "") -> discord.Embed:
-    e = discord.Embed(title=f"{EMOJI} Timetable · {_title(result)}", description=result.get("week_label") or None, color=0xF2B33D)
+    e = discord.Embed(title=f"{EMOJI} Timetable · {_title(result)}", description=result.get("week_label") or None, color=0x49365B)
     for day in result.get("days") or []:
         name = DAYS_EN[day["weekday"]] + (f" · {day['date_label']}" if day.get("date_label") else "")
         e.add_field(name=name[:250], value=_day_block(day)[:1020], inline=False)
@@ -408,12 +408,12 @@ def embed_day(result: dict, when: datetime, heading: str = "Today") -> discord.E
     day, outdated = day_for(result, when)
     title = f"{EMOJI} {heading} · {when.strftime('%A %d %B')}"
     if outdated:
-        e = discord.Embed(title=title, color=0xF2B33D, description=(
+        e = discord.Embed(title=title, color=0x49365B, description=(
             f"The timetable picture I have is for {week_range(result)} ({result.get('week_label') or 'another week'}), "
             "so I can't tell today's lessons from it. Post this week's picture in the timetable channel."))
         e.set_footer(text=_title(result))
         return e
-    e = discord.Embed(title=title, description=_day_block(day) if day else "No lessons. Enjoy!", color=0xF2B33D)
+    e = discord.Embed(title=title, description=_day_block(day) if day else "No lessons. Enjoy!", color=0x49365B)
     foot = [_title(result)]
     if result.get("verified") is False:
         foot.append(UNVERIFIED)

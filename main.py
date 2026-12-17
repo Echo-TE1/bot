@@ -58,7 +58,7 @@ ASSET_LOG_CHANNEL = env_number("ASSET_LOG_CHANNEL_ID", 1580052133468700672, int,
 DEPLOY_LOG_CHANNEL = env_number("DEPLOY_LOG_CHANNEL_ID", 1580052137667207281, int, 1)      # redeployment notices
 UPLOAD_LOG_DELETE_SECONDS = env_number("UPLOAD_LOG_DELETE_SECONDS", 30.0, float, 0)
 FOOTER = "July • Asset Manager"
-WALLE_YELLOW = 0xF2B33D
+WALLE_COLOR = 0x49365B
 
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
@@ -340,7 +340,7 @@ async def walle_welcome(guild: discord.Guild):
 
     for _, channel in candidates[:3]:
         try:
-            e = discord.Embed(title="🌱 July online", description="July here. Ready for work.", color=WALLE_YELLOW)
+            e = discord.Embed(title="🌱 July online", description="July here. Ready for work.", color=WALLE_COLOR)
             await channel.send(embed=e, allowed_mentions=discord.AllowedMentions.none())
             return
         except discord.HTTPException:

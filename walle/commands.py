@@ -15,7 +15,7 @@ from .companion import human_duration
 from .config import OWNER_TZ
 from .countdowns import target_day
 
-WALLE_YELLOW = 0xF2B33D
+WALLE_COLOR = 0x49365B
 FOOTER = "July"
 STARTED = time.time()
 
@@ -68,7 +68,7 @@ def resolve_timezone(text: str):
 
 
 def card(title: str, description: str = "") -> discord.Embed:
-    e = discord.Embed(title=title, description=description, color=WALLE_YELLOW)
+    e = discord.Embed(title=title, description=description, color=WALLE_COLOR)
     e.set_footer(text=FOOTER)
     return e
 
