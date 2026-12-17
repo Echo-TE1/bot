@@ -1,4 +1,4 @@
-"""July slash commands: /ask, /mood, /status, /time."""
+"""July slash commands: /ask, /mood, /status, /time, /lookup and more."""
 
 import re
 import time
@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 import discord
 from discord import app_commands
 
-from . import lines
+from . import lines, userlookup
 from .companion import human_duration
 from .config import OWNER_TZ
 from .countdowns import target_day
@@ -199,16 +199,16 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         if not await _tt_guard(i):
             return
         from . import timetable as tt
+        now = datetime.now(OWNER_TZ)
+        target = None if day == "week" else now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=(tt.DAYS_EN.index(day.capitalize()) - now.weekday()) % 7)
         try:
-            result, source = await walle.timetable.current()
+            result, source = await walle.timetable.current(when=target)     # the picture whose week covers that day (next week's may already be posted)
         except Exception as exc:
             await i.followup.send(embed=card("No timetable", str(exc)), ephemeral=True)
             return
-        now = datetime.now(OWNER_TZ)
         if day == "week":
             kwargs = await tt.pictured(tt.embed_week(result, source), result)
         else:
-            target = now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=(tt.DAYS_EN.index(day.capitalize()) - now.weekday()) % 7)
             kwargs = await tt.pictured(tt.embed_day(result, target, day.capitalize()), result, target)
         await i.followup.send(**kwargs, ephemeral=True)
 
@@ -350,6 +350,19 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         else:
             e.add_field(name="Brain", value="Not connected (set GEMINI_API_KEY)", inline=False)
         await i.followup.send(embed=e, ephemeral=True)
+
+    @tree.command(name="lookup", description="Look up a Discord account by its user ID (public profile only)")
+    @everywhere
+    @app_commands.describe(user_id="The user's ID (digits), or a mention. Right-click a person with Developer Mode on and choose Copy User ID")
+    async def lookup_cmd(i: discord.Interaction, user_id: str):
+        if not await authorized(i):
+            return
+        try:
+            user = await userlookup.fetch(walle.bot, user_id)
+        except userlookup.LookupFailed as exc:
+            await i.followup.send(embed=card("Couldn't look that up", str(exc)), ephemeral=True)
+            return
+        await i.followup.send(embed=userlookup.embed(user, WALLE_COLOR), ephemeral=True)
 
     @tree.command(name="time", description="Check the time in any timezone")
     @everywhere

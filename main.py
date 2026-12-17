@@ -828,9 +828,6 @@ def _runtime_facts() -> str:
                      f"{'' if walle.presence_tracked else ' (presence unavailable, using DM activity)'}.")
         lines.append(f"Features: typing reactions {'on' if c.typing_enabled else 'off'}, server mentions {'on' if c.chat_in_servers else 'off'}, "
                      f"mood status {'on' if c.mood_status else 'off'}, voice channel {'set' if walle.voice_presence.enabled else 'off'}.")
-        if walle.instructions.enabled:
-            lines.append(f"Instructions channel: {len(walle.instructions.items)} standing instruction(s) in mind "
-                         "(the owner writes them in that channel; delete a message there and it is forgotten).")
         if walle.guest_ids:
             lines.append(f"Alt account: {'has owner access' if walle.alt_access else 'limited to asset help (turned off with /alt)'}.")
         lines.append(f"Memory: {len(walle.memory.notes)} saved notes, {len(walle.memory.reminders)} pending reminders. Chat history kept: last {c.history_turns} turns.")

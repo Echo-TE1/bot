@@ -22,7 +22,7 @@ import logging
 import re
 import time
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 
 import discord
 from google.genai import types
@@ -331,6 +331,33 @@ def week_range(result: dict) -> str:
     return f"{dates[0][0]}/{dates[0][1]}–{dates[-1][0]}/{dates[-1][1]}" if dates else ""
 
 
+def week_gap(result: dict, when) -> int:
+    """How many days `when` is from the week this reading covers (0 = inside it). A reading with no printed dates is 'far away'.
+
+    Only month and day are printed, so the year is worked out: a week that runs over New Year (29 Dec - 2 Jan) is handled too.
+    """
+    marks = [parse_md(d.get("date_label", "")) for d in result.get("days") or []]
+    marks = [m for m in marks if m]
+    if not marks:
+        return 10 ** 6
+    today = when.date() if isinstance(when, datetime) else when
+    best = 10 ** 6
+    for year in (today.year - 1, today.year, today.year + 1):
+        dates, y, previous = [], year, 0
+        try:
+            for month, day in marks:
+                if month < previous:
+                    y += 1          # the month went back: the week crossed into the next year
+                previous = month
+                dates.append(date(y, month, day))
+        except ValueError:
+            continue
+        low, high = min(dates), max(dates)
+        gap = 0 if low <= today <= high else min(abs((low - today).days), abs((high - today).days))
+        best = min(best, gap)
+    return best
+
+
 def day_for(result: dict, when: datetime) -> tuple[dict | None, bool]:
     """(that day's entry, outdated). When the picture prints dates, the date decides, so last week's picture is never shown as today's."""
     days = result.get("days") or []
@@ -485,7 +512,7 @@ class Timetable:
     async def load(self):
         try:
             self.settings = await self.db.find_one({"_id": "settings"}) or {}
-            docs = await self.db.find({"_id": {"$regex": "^scan:"}}).sort("message_id", -1).to_list(length=8)
+            docs = await self.db.find({"_id": {"$regex": "^scan:"}}).sort("message_id", -1).to_list(length=SCAN_HISTORY)
             self.scans = {d["_id"][5:]: d for d in docs}
         except Exception as exc:
             log.warning("Could not load the timetable (%s)", type(exc).__name__)
@@ -509,17 +536,23 @@ class Timetable:
                     out.append(entry)
         return out
 
-    def match(self, grade: str, klass: str) -> list[tuple[str, dict, dict]]:
-        """Scans whose inventory lists this grade and class, newest first, as (scan key, scan, entry)."""
+    @staticmethod
+    def _entry_in(scan: dict, grade: str, klass: str) -> dict | None:
         want = class_key(grade, klass)
         wanted_all = _norm(f"{grade}{klass}")
+        for entry in scan.get("inventory", {}).get("classes", []):
+            if class_key(entry.get("grade", ""), entry.get("klass", "")) == want or (
+                    wanted_all and wanted_all in (_norm(entry.get("label")), _norm(f"{entry.get('grade', '')}{entry.get('klass', '')}"))):
+                return entry
+        return None
+
+    def match(self, grade: str, klass: str) -> list[tuple[str, dict, dict]]:
+        """Scans whose inventory lists this grade and class, newest first, as (scan key, scan, entry)."""
         found = []
         for key, scan in self._ordered():
-            for entry in scan.get("inventory", {}).get("classes", []):
-                if class_key(entry.get("grade", ""), entry.get("klass", "")) == want or (
-                        wanted_all and wanted_all in (_norm(entry.get("label")), _norm(f"{entry.get('grade', '')}{entry.get('klass', '')}"))):
-                    found.append((key, scan, entry))
-                    break
+            entry = self._entry_in(scan, grade, klass)
+            if entry:
+                found.append((key, scan, entry))
         return found
 
     def class_names(self) -> list[str]:
@@ -584,7 +617,7 @@ class Timetable:
                  "header_box: the smallest rectangle holding the header cells needed to read the lessons "
                  "(weekday names, dates, period numbers, period times, and any note printed under a weekday); leave it empty if the headers are inside data_box. "
                  "Also say in one sentence how the table is laid out." + hint],
-                LOCATE_SCHEMA, SYSTEM, max_tokens=2500, timeout=75)
+                LOCATE_SCHEMA, SYSTEM, max_tokens=2500, timeout=50)
             seen = str(where.get("label_seen") or "")
             if not where.get("found") or label_matches(seen, entry):
                 return where
@@ -592,52 +625,60 @@ class Timetable:
             log.info("Timetable locate picked '%s' instead of the chosen class; asking again", seen)
         return where
 
-    async def _two_readings(self, full: bytes, mime: str, crop: bytes, rules: str) -> tuple[dict, dict]:
+    async def _two_readings(self, pictures: list[bytes], mime: str, rules: str) -> tuple[dict, dict]:
         """Two independent readings of the cut-out, done at the same time (the slow part, so never one after the other)."""
-        parts = [types.Part.from_bytes(data=full, mime_type=mime), types.Part.from_bytes(data=crop, mime_type=mime)]
+        parts = [types.Part.from_bytes(data=p, mime_type=mime) for p in pictures]
         return tuple(await asyncio.gather(
-            self.voice.vision_json(parts + [rules + "Go day by day: finish one weekday completely, then the next."], READ_SCHEMA, SYSTEM, temperature=0.0, max_tokens=12000, timeout=120),
+            self.voice.vision_json(parts + [rules + "Go day by day: finish one weekday completely, then the next."], READ_SCHEMA, SYSTEM, temperature=0.0, max_tokens=10000, timeout=90),
             self.voice.vision_json(parts + [rules + "Go period by period: read period 1 across all weekdays, then period 2, and so on, then sort the result into days."],
-                                   READ_SCHEMA, SYSTEM, temperature=0.3, max_tokens=12000, timeout=120)))
+                                   READ_SCHEMA, SYSTEM, temperature=0.3, max_tokens=10000, timeout=90)))
 
-    async def _arbitrate(self, result: dict, full: bytes, mime: str, crop: bytes, who: str):
-        """A third look at only the cells the two readings disagree on. What it is confident about is settled, the rest keeps its question mark."""
+    async def _arbitrate(self, result: dict, pictures: list[bytes], mime: str, who: str):
+        """A third look at the cells the two readings disagree on, or that a reading itself marked hard to read.
+        What it is confident about is settled, the rest keeps its question mark."""
         cells = []
         for day in result["days"]:
             for lesson in day["lessons"]:
+                if not lesson.get("unsure"):
+                    continue
                 alt = str(lesson.get("alt") or "")
-                if lesson.get("unsure") and alt and ":" not in alt:
-                    other = "" if alt.startswith("only seen") else alt
-                    cells.append((day, lesson, lesson.get("subject") or "", other))
+                if ":" in alt:
+                    continue       # a difference in teacher or room, not in the subject
+                other = "" if alt.startswith("only seen") else alt
+                cells.append((day, lesson, lesson.get("subject") or "", other, bool(alt)))
         if not cells or len(cells) > 24:
             return
-        listing = "\n".join(f"- {DAYS_EN[d['weekday']]} {d.get('date_label') or ''} period {l['period']}: reading A says '{a}', reading B says '{b or '(empty)'}'" for d, l, a, b in cells)
+        listing = "\n".join(
+            (f"- {DAYS_EN[d['weekday']]} {d.get('date_label') or ''} period {l['period']}: reading A says '{a}', reading B says '{b or '(empty)'}'" if disputed else
+             f"- {DAYS_EN[d['weekday']]} {d.get('date_label') or ''} period {l['period']}: both readings say '{a or '(empty)'}' but it was marked hard to read")
+            for d, l, a, b, disputed in cells)
         try:
             answer = await self.voice.vision_json(
-                [types.Part.from_bytes(data=full, mime_type=mime), types.Part.from_bytes(data=crop, mime_type=mime),
-                 f"This is the timetable of {who}. Two earlier readings disagree on the cells below. Look at the second picture very carefully, zoom in on each cell, "
+                [types.Part.from_bytes(data=p, mime_type=mime) for p in pictures] + [
+                 f"This is the timetable of {who}. Earlier readings are unsure about the cells below. Look at the picture very carefully, zoom in on each cell, "
                  "and tell me what is really printed there (subject exactly as printed, subject_full when it is an abbreviation, empty if the cell is blank). "
                  "Set confident=false if you still can't tell.\n" + listing],
-                ARBITER_SCHEMA, SYSTEM, max_tokens=4000, timeout=90)
+                ARBITER_SCHEMA, SYSTEM, max_tokens=4000, timeout=60)
         except VisionError as exc:
             log.warning("Timetable arbitration skipped: %s", exc)
             return
         by_cell = {(int(c.get("weekday", -1)), int(c.get("period", -1))): c for c in answer.get("cells") or [] if isinstance(c, dict)}
         settled = 0
-        for day, lesson, a, b in cells:
+        for day, lesson, a, b, disputed in cells:
             verdict = by_cell.get((day["weekday"], lesson["period"]))
             if not verdict or not verdict.get("confident"):
                 continue
             said = str(verdict.get("subject") or "").strip()
-            if _norm(said) in (_norm(a), _norm(b)):
-                lesson["subject"] = said
-                if verdict.get("subject_full") and not lesson.get("subject_full"):
-                    lesson["subject_full"] = str(verdict["subject_full"]).strip()
-                lesson["unsure"] = False
-                lesson.pop("alt", None)
-                settled += 1
+            if disputed and _norm(said) not in (_norm(a), _norm(b)):
+                continue       # between two readings the look may only pick one of them, never invent a third
+            lesson["subject"] = said
+            if verdict.get("subject_full") and not lesson.get("subject_full"):
+                lesson["subject_full"] = str(verdict["subject_full"]).strip()
+            lesson["unsure"] = False
+            lesson.pop("alt", None)
+            settled += 1
         result["unsure_count"] = sum(1 for d in result["days"] for l in d["lessons"] if l.get("unsure"))
-        log.info("Timetable arbitration settled %s of %s disputed lessons", settled, len(cells))
+        log.info("Timetable arbitration settled %s of %s uncertain lessons", settled, len(cells))
 
     async def read_class(self, key: str, scan: dict, entry: dict, force: bool = False) -> dict:
         """Steps 2 to 5 for one class: locate, crop, read twice, check the row label, settle disagreements. Cached after the first time."""
@@ -651,11 +692,12 @@ class Timetable:
         where = await self._locate(full, mime, who, entry)
         data_box = valid_box(where.get("data_box")) if where.get("found") else None
         head_box = valid_box(where.get("header_box"))
-        crop = (await asyncio.to_thread(compose, data, head_box, data_box))[0] if data_box else full
+        cropped = bool(data_box)
+        crop = (await asyncio.to_thread(compose, data, head_box, data_box))[0] if cropped else full
         arrangement = str(where.get("layout") or "")[:200]
         rules = (f"Transcribe the timetable of {who} for the WHOLE week. {('Layout: ' + arrangement + '. ') if arrangement else ''}"
-                 "The first picture is the whole page for context. The second picture is cut out for you: the header cells (weekdays, dates, periods) with ONLY this class's cells under them. "
-                 "Read only this class's cells; never take cells from another class. Also give row_label: the class name exactly as printed in the label or heading cell of the row "
+                 + ("The picture is cut out for you: the header cells (weekdays, dates, periods) with ONLY this class's cells under them. " if cropped else "The picture is the whole page. ")
+                 + "Read only this class's cells; never take cells from another class. Also give row_label: the class name exactly as printed in the label or heading cell of the row "
                  "(or column) you transcribed. For every weekday column give day_label (as printed), weekday (0 = Monday ... 6 = Sunday), "
                  "date_label (the date printed for that day, e.g. '12月14日'), and day_note: any note printed for that day in the header that applies to this class or to everyone "
                  "(for example a cleaning day or a parent meeting for this grade), but ignore notes that name only other grades. Also week_label: the title or week text printed at the top. "
@@ -664,7 +706,7 @@ class Timetable:
                  "teacher and room if printed (else empty), and note for anything else in the cell. A blank cell is a lesson with an empty subject. "
                  "A day with no lessons at all (every cell blank or greyed out) still gets its day entry with its date_label and day_note. "
                  "A lesson that spans several periods is repeated for each period with note 'continues'. Set unsure=true on anything hard to read. ")
-        first, second = await self._two_readings(full, mime, crop, rules)
+        first, second = await self._two_readings([crop], mime, rules)    # the cut-out alone: half the data to read, and nothing else on the page to mix up
 
         def checked(*readings) -> bool | None:
             """True when a reading printed the right class on its row, False when they all printed another one, None when nothing was printed."""
@@ -679,13 +721,17 @@ class Timetable:
             log.info("Timetable rows read were '%s' / '%s', not the chosen class: reading again with a wider crop", first.get("row_label"), second.get("row_label"))
             crop = (await asyncio.to_thread(compose, data, head_box, expand_box(data_box)))[0]
             first, second = await self._two_readings(
-                full, mime, crop, rules + f"The cut-out now also shows the neighbouring classes: transcribe ONLY the row whose label is {who}, never the rows above or below it. ")
+                [crop], mime, rules + f"The cut-out now also shows the neighbouring classes: transcribe ONLY the row whose label is {who}, never the rows above or below it. ")
             verified = checked(first, second)
         result = merge(first, second)
+        if not result["days"] and cropped:      # the cut-out missed the header cells: look again with the whole page next to it
+            log.info("Timetable cut-out gave no days: reading again with the whole page as well")
+            first, second = await self._two_readings([full, crop], mime, rules + "The first picture is the whole page for context, the second the cut-out. ")
+            result = merge(first, second)
         if not result["days"]:
             raise VisionError(f"I found {label} but couldn't read any lessons from it")
         if result["unsure_count"]:
-            await self._arbitrate(result, full, mime, crop, who)
+            await self._arbitrate(result, [crop], mime, who)
         result["verified"] = verified
         result["grade"], result["klass"] = result["grade"] or entry.get("grade", ""), result["klass"] or entry.get("klass", "")
         result["label"] = result["label"] or entry.get("label", "")
@@ -705,8 +751,13 @@ class Timetable:
         except discord.HTTPException as exc:
             log.warning("Could not post the timetable in the understanding channel (HTTP %s); I need View Channel and Send Messages there", exc.status)
 
-    async def current(self, force: bool = False, announce: bool = True) -> tuple[dict, str]:
-        """The week for the chosen grade and class, read if needed. Raises VisionError with a reason that can be shown."""
+    async def current(self, force: bool = False, announce: bool = True, when: datetime | None = None, scan_key: str | None = None) -> tuple[dict, str]:
+        """The week for the chosen grade and class that covers `when` (today by default), read if needed.
+
+        Every picture posted in the channel is kept, so next week's can be posted in advance: the reading whose printed dates cover the
+        day wanted is used, and the others wait for their week. `scan_key` reads one particular picture instead.
+        Raises VisionError with a reason that can be shown.
+        """
         target = self.target
         if target is None:
             only = self.known_classes()
@@ -715,12 +766,30 @@ class Timetable:
                 target = self.target
         if target is None:
             raise VisionError("no class is set yet: use /timetable set with your grade and class")
+        when = when or datetime.now(OWNER_TZ)
+
         def lookup():
+            if scan_key is not None:
+                scan = self.scans.get(scan_key)
+                entry = self._entry_in(scan, *target) if scan else None
+                if not entry:
+                    raise VisionError(f"I couldn't find {' '.join(target).strip()} in that picture")
+                return scan_key, scan, entry, _hash(class_key(entry.get("grade", ""), entry.get("klass", "")))
             hits = self.match(*target)
             if not hits:
                 if not self.scans:
                     raise VisionError("I haven't seen a timetable picture yet: post it in the timetable channel")
                 raise VisionError(f"I couldn't find {' '.join(target).strip()} in the latest picture. I can see: {', '.join(self.class_names()[:12])}")
+            best = None       # (gap, hit): the reading closest to the wanted day, the newest picture winning a tie
+            for key, scan, entry in hits:
+                slot = _hash(class_key(entry.get("grade", ""), entry.get("klass", "")))
+                cached = scan.get("results", {}).get(slot)
+                if cached:
+                    gap = week_gap(cached, when)
+                    if best is None or gap < best[0]:
+                        best = (gap, key, scan, entry, slot)
+            if best:
+                return best[1:]
             key, scan, entry = hits[0]
             return key, scan, entry, _hash(class_key(entry.get("grade", ""), entry.get("klass", "")))
 
@@ -801,9 +870,10 @@ class Timetable:
         except discord.HTTPException:
             pass
         try:
+            keys = []
             async with self._lock:
                 for index, att in enumerate(pictures):
-                    await self._scan_one(message, index, att)
+                    keys.append(await self._scan_one(message, index, att))
             names = ", ".join(self.class_names()[:15])
             if self.target is None and len(self.known_classes()) == 1:
                 await self.set_class(self.known_classes()[0].get("grade", ""), self.known_classes()[0].get("klass", ""))
@@ -811,10 +881,16 @@ class Timetable:
                 await message.channel.send(f"scanned it! i can see: {names}. tell me yours with /timetable set grade class", reference=message,
                                            mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             else:
-                result, source = await self.current(force=True)
+                results = []
+                for key in keys:      # each picture is its own week: read the chosen class in all of them and keep every one
+                    if self._entry_in(self.scans[key], *self.target):
+                        results.append((await self.current(force=True, scan_key=key))[0])
+                if not results:
+                    raise VisionError(f"I couldn't find {' '.join(self.target).strip()} in that picture")
                 where = "" if self.understanding_channel_id == message.channel.id else f" in <#{self.understanding_channel_id}>"
-                await message.channel.send(f"scanned! i wrote the whole week for {_title(result)}{where}", reference=message,
-                                           mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                weeks = ", ".join(filter(None, (week_range(r) for r in results)))
+                await message.channel.send(f"scanned! i wrote the whole week for {_title(results[0])}{where}" + (f" ({weeks}). older weeks stay saved and each one is used on its own dates" if weeks and (len(self.scans) > 1) else ""),
+                                           reference=message, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             try:
                 await message.add_reaction("🌱")
             except discord.HTTPException:
@@ -854,13 +930,17 @@ class Timetable:
                 log.warning("Could not open the timetable channel (HTTP %s); check the ID and my permissions", exc.status)
                 return
         try:
+            unknown = []
             async for message in channel.history(limit=SCAN_HISTORY):
                 if message.author.bot or message.author.id not in self.allowed or not any(is_image(a) for a in message.attachments):
                     continue
                 if not any(k.startswith(f"{message.id}:") for k in self.scans):
-                    log.info("Scanning the newest timetable picture")
-                    await self.handle(message)
-                break
+                    unknown.append(message)
+                if len(unknown) >= 3:
+                    break
+            for message in reversed(unknown):      # oldest first, so the newest picture is the last one read
+                log.info("Scanning a timetable picture posted while I was away")
+                await self.handle(message)
         except discord.HTTPException as exc:
             log.warning("Could not read the timetable channel (HTTP %s); I need View Channel and Read Message History", exc.status)
 

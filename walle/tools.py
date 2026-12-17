@@ -18,7 +18,7 @@ SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
 COUNTDOWN_TOOLS = ("set_countdown", "list_countdowns", "remove_countdown", "send_briefing")
 EDIT = "edit_asset"
 TIMETABLE_TOOLS = ("show_timetable", "set_timetable_class", "rescan_timetable", "post_timetable_now")
-UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code")
+UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code", "lookup_user")
 WEB_TOOLS = ("web_search", "read_link")
 MEMORY_TOOLS = ("remember", "forget", "set_reminder", "list_reminders", "cancel_reminder")
 SERVER_TOOLS = ("manage_channels", "delete_my_messages", "purge_messages", "send_message", "add_role", "remove_role", "create_role", "delete_role", "set_nickname", "lock_channel", "create_invite", "move_member", "server_overview", "list_members", "read_channel", "kick_member", "ban_member", "unban_member", "mute_member", "unmute_member", "create_channel", "move_channel", "edit_channel", "delete_channel")
@@ -29,6 +29,12 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True) 
     boolean, obj = types.Type.BOOLEAN, types.Type.OBJECT
     user = types.Schema(type=string, description="The member: their name, @mention or user ID")
     found = [
+        types.FunctionDeclaration(
+            name="lookup_user",
+            description=("Look up any Discord account by its user ID (the same as the /lookup command): username, display name, when the account was created, its age and "
+                         "its profile picture, from Discord's official API. The person does not have to share a server with the bot. Use it when the owner gives a user ID "
+                         "or a mention and asks who it is or how old the account is. A card is posted right after your reply, so don't repeat every detail."),
+            parameters=types.Schema(type=obj, properties={"user_id": types.Schema(type=string, description="The user ID (digits only) or a <@mention>")}, required=["user_id"])),
         types.FunctionDeclaration(
             name="world_time",
             description=("The exact current date and time in any timezone or city (the same as the /time command). Use it for 'what time is it in London', "

@@ -228,51 +228,79 @@ class GeminiVoice:
     def _slow(self, model: str) -> bool:
         return time.monotonic() < self._slow_until.get(model, 0.0)
 
+    VISION_HEDGE = 25.0      # a picture request still unanswered after this many seconds makes the next model start too (first good answer wins)
+
+    async def _vision_call(self, model: str, parts: list, schema: types.Schema, instruction: str, temperature: float, max_tokens: int, timeout: float) -> dict:
+        """One model's attempt at a picture request (high-detail setting first, then without). Returns the data or raises VisionError with the reason."""
+        for use_resolution in (True, False):
+            self._calls_today += 1
+            self._ensure_client()
+            config = dict(system_instruction=instruction, temperature=temperature, max_output_tokens=max_tokens,
+                          response_mime_type="application/json", response_schema=schema)
+            if use_resolution:
+                config["media_resolution"] = types.MediaResolution.MEDIA_RESOLUTION_HIGH
+            try:
+                response = await asyncio.wait_for(
+                    self.client.aio.models.generate_content(model=model, contents=parts, config=types.GenerateContentConfig(**config)), timeout=timeout)
+                data = json.loads(response.text or "")
+            except errors.APIError as exc:
+                code = exc.code or 0
+                detail = " ".join(str(getattr(exc, "message", "") or "").split())[:160]
+                if code == 400 and use_resolution:
+                    continue   # this model may not accept the high-detail setting; try once without it
+                self._block(model, 300 if code == 429 else 60 if code >= 500 else 3600 if code in (403, 404) else 120)
+                log.warning("Vision request failed on %s (HTTP %s: %s)", model, code, detail)
+                raise VisionError(f"Gemini ({model}) answered HTTP {code}" + (f": {detail}" if detail else ""))
+            except (json.JSONDecodeError, ValueError):
+                log.warning("Vision request on %s returned unreadable JSON", model)
+                raise VisionError(f"Gemini ({model}) did not return readable data")
+            except Exception as exc:
+                self._block(model, 30)
+                log.warning("Vision request failed on %s (%s)", model, type(exc).__name__)
+                raise VisionError(f"Gemini ({model}) failed ({type(exc).__name__})")
+            if isinstance(data, dict):
+                self.last_model = model
+                return data
+            raise VisionError(f"Gemini ({model}) returned the wrong kind of data")
+        raise VisionError(f"Gemini ({model}) did not accept the request")
+
     async def vision_json(self, parts: list, schema: types.Schema, instruction: str, *, temperature: float = 0.0, max_tokens: int = 16000, timeout: float = 120) -> dict:
         """Read pictures and answer as JSON matching `schema` (no persona, no length cap). The strongest models are tried first.
 
+        A model that fails hands over to the next one at once, and one that is merely slow gets raced by the next after VISION_HEDGE seconds.
         Raises VisionError with a readable reason when no model could answer.
         """
         self._roll_day()
-        order = sorted(self.models, key=lambda m: "lite" in m)   # full models before the lite ones: dense tables need the best eyes
         reason = "every Gemini model is cooling down or today's limit is reached"
-        for model in order:
-            if not self.tier_available(model) or self._calls_today >= self.daily_limit:
-                continue
-            for use_resolution in (True, False):
-                self._calls_today += 1
-                self._ensure_client()
-                config = dict(system_instruction=instruction, temperature=temperature, max_output_tokens=max_tokens,
-                              response_mime_type="application/json", response_schema=schema)
-                if use_resolution:
-                    config["media_resolution"] = types.MediaResolution.MEDIA_RESOLUTION_HIGH
-                try:
-                    response = await asyncio.wait_for(
-                        self.client.aio.models.generate_content(model=model, contents=parts, config=types.GenerateContentConfig(**config)), timeout=timeout)
-                    data = json.loads(response.text or "")
-                except errors.APIError as exc:
-                    code = exc.code or 0
-                    detail = " ".join(str(getattr(exc, "message", "") or "").split())[:160]
-                    if code == 400 and use_resolution:
-                        continue   # this model may not accept the high-detail setting; try once without it
-                    self._block(model, 300 if code == 429 else 60 if code >= 500 else 3600 if code in (403, 404) else 120)
-                    reason = f"Gemini ({model}) answered HTTP {code}" + (f": {detail}" if detail else "")
-                    log.warning("Vision request failed on %s (HTTP %s: %s)", model, code, detail)
-                    break
-                except (json.JSONDecodeError, ValueError):
-                    reason = f"Gemini ({model}) did not return readable data"
-                    log.warning("Vision request on %s returned unreadable JSON", model)
-                    break
-                except Exception as exc:
-                    self._block(model, 30)
-                    reason = f"Gemini ({model}) failed ({type(exc).__name__})"
-                    log.warning("Vision request failed on %s (%s)", model, type(exc).__name__)
-                    break
-                if isinstance(data, dict):
-                    self.last_model = model
-                    return data
-                reason = f"Gemini ({model}) returned the wrong kind of data"
-                break
+        queue = sorted(self.models, key=lambda m: "lite" in m)   # full models before the lite ones: dense tables need the best eyes
+        running: dict[asyncio.Task, str] = {}
+
+        def start() -> bool:
+            while queue:
+                model = queue.pop(0)
+                if self.tier_available(model) and self._calls_today < self.daily_limit:
+                    running[asyncio.create_task(self._vision_call(model, parts, schema, instruction, temperature, max_tokens, timeout))] = model
+                    return True
+            return False
+
+        start()
+        try:
+            while running:
+                done, _ = await asyncio.wait(list(running), timeout=self.VISION_HEDGE if queue else None, return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    start()          # still waiting: let the next model race the slow one
+                    continue
+                for task in done:
+                    running.pop(task)
+                    try:
+                        return task.result()
+                    except VisionError as exc:
+                        reason = str(exc)
+                if not running:
+                    start()          # everything running failed: hand over to the next model at once
+        finally:
+            for task in running:
+                task.cancel()
         raise VisionError(reason)
 
     async def grounded(self, prompt: str, *, link: bool = False, max_tokens: int = 2500) -> dict:

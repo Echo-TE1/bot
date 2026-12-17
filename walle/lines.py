@@ -32,3 +32,6 @@ MORNING = [
     "Good morning. Big day ahead.",
     "Morning. I've checked everything.",
 ]
+
+# Sent (at most once an hour per person) to someone who isn't allowed to talk to July: a DM, or a mention or reply in a server.
+STRANGER = "Hi, I'm July. I only chat with my owner, so I can't help you here. If you need something, ask them directly."

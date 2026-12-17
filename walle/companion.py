@@ -318,6 +318,8 @@ class WallE:
             if not self.acts_as_owner(message.author.id):
                 if message.guild is None and message.author.id in self.guest_ids:
                     await self._safely(self.on_guest_message(message))
+                    return
+                await self._safely(self._turn_away(message))
                 return  # nobody else can talk to July
             if (message.guild is None or self.is_home(message.channel.id) or self._is_addressed_in_server(message)
                     or self.voice_presence.is_voice_chat(message.channel.id)):
@@ -639,14 +641,43 @@ class WallE:
             return pictures
         return [a for _, a in self._recent_images]
 
-    def _is_addressed_in_server(self, message: discord.Message) -> bool:
-        """True if the owner mentioned July or replied to one of its messages in a server."""
-        if not self.config.chat_in_servers or self.bot.user is None:
+    def _mentions_me(self, message: discord.Message) -> bool:
+        """True if the message pings July or replies to one of July's messages."""
+        if self.bot.user is None:
             return False
         if self.bot.user in message.mentions:
             return True
         ref = message.reference
         return bool(ref and isinstance(ref.resolved, discord.Message) and ref.resolved.author.id == self.bot.user.id)
+
+    def _is_addressed_in_server(self, message: discord.Message) -> bool:
+        """True if the owner mentioned July or replied to one of its messages in a server."""
+        return bool(self.config.chat_in_servers) and self._mentions_me(message)
+
+    STRANGER_COOLDOWN = 3600      # seconds before the same person gets the "I only chat with my owner" reply again
+    _turned_away: dict | None = None
+
+    async def _turn_away(self, message: discord.Message):
+        """Someone who isn't allowed to talk to July tried to (a DM, or a mention or reply in a server): tell them so, politely, once an hour."""
+        if message.author.id in self.guest_ids:
+            return
+        if message.guild is not None and not self._mentions_me(message):
+            return      # ordinary server chat is not aimed at July
+        if self._turned_away is None:
+            self._turned_away = {}
+        now = time.monotonic()
+        last = self._turned_away.get(message.author.id)
+        if last is not None and now - last < self.STRANGER_COOLDOWN:
+            return
+        self._turned_away[message.author.id] = now
+        if len(self._turned_away) > 500:      # forget the oldest so this can't grow without end
+            for uid in sorted(self._turned_away, key=self._turned_away.get)[:len(self._turned_away) - 400]:
+                self._turned_away.pop(uid, None)
+        log.info("Turned away a message from user %s (%s)", message.author.id, "DM" if message.guild is None else "server mention")
+        try:
+            await message.reply(lines.STRANGER, mention_author=False)
+        except discord.HTTPException as exc:
+            log.warning("Could not send the turn-away reply (%s)", type(exc).__name__)
 
     async def on_guest_message(self, message: discord.Message):
         """Another trusted user DMed July: help with the group's assets (upload, show, archive, restore) and nothing else.
@@ -768,13 +799,13 @@ class WallE:
         """The timetable picture for `day` (today, tomorrow, week or a weekday name), straight to `channel`."""
         from . import timetable as tt
         try:
-            result, source = await self.timetable.current()
             now = datetime.now(OWNER_TZ)
+            number = tt._weekday(day, None)
+            target = None if day == "week" else now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=((number if number is not None else now.weekday()) - now.weekday()) % 7)
+            result, source = await self.timetable.current(when=target)
             if day == "week":
                 kwargs = await tt.pictured(tt.embed_week(result, source), result)
             else:
-                number = tt._weekday(day, None)
-                target = now if day == "today" else now + timedelta(days=1) if day == "tomorrow" else now + timedelta(days=((number if number is not None else now.weekday()) - now.weekday()) % 7)
                 kwargs = await tt.pictured(tt.embed_day(result, target, "Timetable"), result, target)
             await channel.send(**kwargs, allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
@@ -977,10 +1008,6 @@ class WallE:
                 return {"ok": True, "summary": "I'm already reading the picture again: it will be posted in this channel when it's done. Tell them to hang on, don't start another."}
             return {"ok": True, "summary": "I started reading the timetable picture again in the background. It takes about a minute and the result is posted in this channel when it's done. "
                                            "The old timetable keeps working meanwhile. Tell them that now, short and cheerful, and don't wait for it."}
-        try:
-            result, source = await self.timetable.current()
-        except VisionError as exc:
-            return {"ok": False, "summary": f"I can't show the timetable: {exc}."}
         now = datetime.now(OWNER_TZ)
         day = str(args.get("day") or "").strip().lower()
         if day in ("", "today"):
@@ -994,6 +1021,10 @@ class WallE:
             if number is None:
                 return {"ok": False, "summary": "Which day? Say today, tomorrow, a weekday or week."}
             target = now + timedelta(days=(number - now.weekday()) % 7)
+        try:
+            result, source = await self.timetable.current(when=target)     # the picture whose week covers that day
+        except VisionError as exc:
+            return {"ok": False, "summary": f"I can't show the timetable: {exc}."}
 
         async def send_card():
             if target is None:
@@ -1062,6 +1093,20 @@ class WallE:
                 except Exception:
                     return {"ok": False, "summary": "The change did not save (database error), so nothing changed."}
             return {"ok": True, "summary": "The alt account has full owner access." if self.alt_access else "The alt account has limited access: asset help only."}
+        if name == "lookup_user":
+            from . import userlookup
+            try:
+                user = await userlookup.fetch(self.bot, args.get("user_id"))
+            except userlookup.LookupFailed as exc:
+                return {"ok": False, "summary": str(exc)}
+            channel = message.channel
+            card = userlookup.embed(user, 0x49365B)
+
+            async def send_card():
+                await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
+
+            self.after_reply(message.id, send_card)
+            return {"ok": True, "summary": userlookup.summary(user) + " A card with the profile picture is posted right after your reply."}
         if name == "generate_secret_code":
             code = "JULY-" + "-".join(secrets.token_hex(2).upper() for _ in range(3))
             text = (f"🔐 **Protocol code:** `{code}`\nGenerated {datetime.now(OWNER_TZ).strftime('%a %b %d %H:%M')} (your time). "
