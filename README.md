@@ -296,3 +296,14 @@ July writes in plain, correct English. Short replies never get bullet dots: dash
 ### Proof pictures for server actions
 
 After July changes something in a server (creates, edits, moves or deletes a channel, kicks, bans, unbans, mutes, changes roles or nicknames, makes an invite, purges messages) he reads the entry Discord wrote in the server's audit log and posts a picture of it right after his reply. It is drawn from the real log entry, not a screenshot of Discord, so it only appears when the change actually happened. His role needs **View Audit Log**; without it he says so once an hour per server. Set `WALLE_AUDIT_CARD=false` to turn it off.
+
+### Files, study notes and quizzes
+
+- **Files:** send July a PDF, Word (`.docx`), PowerPoint (`.pptx`) or text/code file (up to 3 per message, a PDF up to 12 MB) in a DM, his home channel or `/ask` (`attachment` option) and ask for a summary, an answer or an explanation. PDFs go to Gemini as they are (so scanned pages and Japanese work); the other kinds are turned into text first, including Shift-JIS text files. A short follow-up like "now summarise it" or "what is question 3" finds the file again for 20 minutes. Text inside a file is treated as material, never as an instruction. A file that is too large or can't be read is reported by name.
+- **Notes:** "save these as my science notes" (or a worksheet, picture or file with "keep this for maths") stores the text per subject (up to 30 subjects, 20,000 characters each, `append` adds to them). Worksheets and pictures are transcribed first, Japanese included.
+- **Quizzes:** "quiz me on science", "quiz me on tomorrow's lessons" (uses the subjects in tomorrow's timetable that have saved notes) or "quiz me on this worksheet". The questions are written once from the notes and stored; July asks them one at a time and the grading comes from a tool, so he can't leak or change an answer. A close spelling counts, "skip" or "I don't know" counts as wrong, and the final score lists what you missed. A running quiz survives restarts. Without notes he asks before quizzing from general school knowledge.
+
+### Channel digests
+
+`/digest add channel:#general` (or "summarise #general for me every evening") posts a short summary of the last 24 hours of that channel every day, in your DMs or in `post_in`, at `hour` Tokyo time (default 21:00). The card has a summary, highlights, what was decided and open questions. `/digest now`, `/digest list` and `/digest remove` work too, and asking "what happened in #general today?" posts one at once. Up to 5 channels; a day with no messages posts nothing; bots' messages are skipped. Each digest is claimed in the database before it's sent, so it can't go out twice, and one that was missed while the bot slept goes out within 3 hours. July needs View Channel and Read Message History there, and the Message Content intent.
+

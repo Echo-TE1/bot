@@ -110,7 +110,7 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
 
     @tree.command(name="ask", description="Ask July anything")
     @everywhere
-    @app_commands.describe(question="What do you want to ask?", attachment="A picture to look at or upload, or an audio file to upload",
+    @app_commands.describe(question="What do you want to ask?", attachment="A picture, PDF, Word, PowerPoint or text file to read, or a picture or audio file to upload",
                            private="Only you can see the answer")
     async def ask(i: discord.Interaction, question: app_commands.Range[str, 1, 1500], attachment: discord.Attachment | None = None,
                   private: bool = False):
@@ -129,12 +129,13 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
         try:
             usable = walle._image_attachments(msg)
             pictures = await walle._read_images(usable)
+            files = [] if guest else await walle._collect_files(msg, question)
             assets = True  # /ask is locked to the allowed users, and cards outside DMs/home are private
             if guest:
                 line = await walle.guest_reply(msg, question, usable, pictures, assets)
             else:
                 line = await walle.converse(question, where="through the /ask command", message=msg, usable_images=usable,
-                                            pictures=pictures, assets=assets)
+                                            pictures=pictures, assets=assets, files=files)
             if line is None:
                 await i.followup.send(lines.BUSY, ephemeral=private)
                 return
@@ -288,6 +289,33 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             await i.followup.send(embed=card("🌱 Countdowns", "\n".join(found) if found else "No countdowns yet. Add one with `/countdown add`."), ephemeral=True)
             return
         await i.followup.send(embed=card("🌱 Countdowns", result), ephemeral=True)
+
+    @tree.command(name="digest", description="A short summary of what happened in a channel, now or every day")
+    @everywhere
+    @app_commands.describe(action="add: send one every day. now: summarise it now. list / remove", channel="The channel to read",
+                           hour="Hour of day to send it, 0 to 23 Tokyo time (add)", post_in="Where to post it (add); empty = your DMs")
+    async def digest(i: discord.Interaction, action: typing.Literal["now", "add", "list", "remove"] = "list", channel: discord.TextChannel | None = None,
+                     hour: app_commands.Range[int, 0, 23] | None = None, post_in: discord.TextChannel | None = None):
+        if not await authorized(i):
+            return
+        if action == "list":
+            found = walle.digests.lines()
+            await i.followup.send(embed=card("🌱 Daily digests", "\n".join(found) if found else "None yet. Add one with `/digest add`."), ephemeral=True)
+            return
+        if channel is None:
+            await i.followup.send(embed=card("Which channel?", "Give the `channel` to read."), ephemeral=True)
+            return
+        if action == "remove":
+            await i.followup.send(embed=card("🌱 Daily digests", await walle.digests.remove(str(channel.id))), ephemeral=True)
+        elif action == "add":
+            ok, text = await walle.digest_set(channel, hour, post_in)
+            await i.followup.send(embed=card("🌱 Daily digests" if ok else "Couldn't set that", text), ephemeral=True)
+        else:
+            embed, reason = await walle.build_digest(channel, datetime.now(OWNER_TZ))
+            if embed is None:
+                await i.followup.send(embed=card("🌱 Digest", reason), ephemeral=True)
+            else:
+                await i.followup.send(embed=embed, ephemeral=True)
 
     @tree.command(name="briefing", description="Post the morning briefing now")
     @everywhere

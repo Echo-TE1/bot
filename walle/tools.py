@@ -16,6 +16,8 @@ RESTORE = "restore_asset"
 
 SCHEDULE_TOOLS = ("schedule_message", "list_scheduled", "cancel_scheduled")
 COUNTDOWN_TOOLS = ("set_countdown", "list_countdowns", "remove_countdown", "send_briefing")
+STUDY_TOOLS = ("save_study_notes", "list_study_notes", "delete_study_notes", "start_quiz", "answer_quiz", "stop_quiz")
+DIGEST_TOOLS = ("set_digest", "list_digests", "remove_digest", "send_digest_now")
 EDIT = "edit_asset"
 TIMETABLE_TOOLS = ("show_timetable", "set_timetable_class", "rescan_timetable", "post_timetable_now")
 UTILITY_TOOLS = ("world_time", "set_alt_access", "generate_secret_code", "lookup_user")
@@ -43,6 +45,7 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True) 
     ]
     if memory:
         found += _memory_declarations(string, integer)
+        found += _study_declarations(string, integer, boolean)
         found += [
             types.FunctionDeclaration(
                 name="web_search",
@@ -88,6 +91,7 @@ def declarations(assets: bool = True, server: bool = True, memory: bool = True) 
     if assets:
         found += _asset_declarations(string, integer, array)
     if server:
+        found += _digest_declarations(string, integer)
         found += [
             types.FunctionDeclaration(
                 name="schedule_message",
@@ -361,6 +365,71 @@ def _asset_declarations(string, integer, array):
                 "name": types.Schema(type=string),
             }),
         ),
+    ]
+
+
+def _study_declarations(string, integer, boolean):
+    obj = types.Type.OBJECT
+    return [
+        types.FunctionDeclaration(
+            name="save_study_notes",
+            description=("Save study notes for a subject so they can be used for quizzes later. Use it when the owner gives notes, a worksheet or a file and says to keep or "
+                         "save it for a subject, or 'these are my science notes'. Give the notes in `text`, or set use_attached_file when the notes are in the file or picture "
+                         "they just sent (the text is read from it, Japanese included). append adds to the notes already saved for that subject instead of replacing them."),
+            parameters=types.Schema(type=obj, properties={
+                "subject": types.Schema(type=string, description="The subject, e.g. science, 英語, history"),
+                "text": types.Schema(type=string, description="The notes themselves, when they were typed in the chat"),
+                "use_attached_file": types.Schema(type=boolean, description="True to take the notes from the file or picture they just sent"),
+                "append": types.Schema(type=boolean, description="True to add to the existing notes"),
+            }, required=["subject"])),
+        types.FunctionDeclaration(name="list_study_notes", description="The subjects the owner has saved study notes for."),
+        types.FunctionDeclaration(
+            name="delete_study_notes", description="Delete the saved notes for a subject.",
+            parameters=types.Schema(type=obj, properties={"subject": types.Schema(type=string)}, required=["subject"])),
+        types.FunctionDeclaration(
+            name="start_quiz",
+            description=("Start a quiz that asks one question at a time. Use it for 'quiz me on science', 'test me on tomorrow's lessons', 'quiz me on this worksheet'. "
+                         "subject can be a saved subject, 'today' or 'tomorrow' (the subjects of that day's timetable that have saved notes are used), or a topic. "
+                         "Use source_text or use_attached_file to quiz from a worksheet or file they just sent. If there are no notes, the result says so: then ask whether "
+                         "to quiz from general school knowledge (and call again with general_knowledge true if they agree). The result gives the first question: ask it exactly as written."),
+            parameters=types.Schema(type=obj, properties={
+                "subject": types.Schema(type=string, description="A saved subject, today, tomorrow, or a topic"),
+                "count": types.Schema(type=integer, description="Number of questions, default 5, at most 15"),
+                "source_text": types.Schema(type=string, description="Material to quiz from, when typed into the chat"),
+                "use_attached_file": types.Schema(type=boolean, description="True to quiz from the file or picture they just sent"),
+                "general_knowledge": types.Schema(type=boolean, description="True to quiz from general school knowledge when there are no notes"),
+            }, required=["subject"])),
+        types.FunctionDeclaration(
+            name="answer_quiz",
+            description=("Grade the owner's answer to the quiz question that is waiting. Call it whenever their message is an answer (or 'skip' / 'I don't know') while a quiz is "
+                         "running, passing their words exactly. The result says whether it was right, the real answer, and the next question or the final score: relay it in "
+                         "your own words and ask the next question exactly as written. Never grade an answer yourself."),
+            parameters=types.Schema(type=obj, properties={"answer": types.Schema(type=string, description="Their answer, exactly as they wrote it")}, required=["answer"])),
+        types.FunctionDeclaration(name="stop_quiz", description="Stop the running quiz (they said stop, enough, or quit)."),
+    ]
+
+
+def _digest_declarations(string, integer):
+    obj = types.Type.OBJECT
+    return [
+        types.FunctionDeclaration(
+            name="set_digest",
+            description=("Post a short summary of what happened in a channel every day (the same as /digest add). Use it for 'summarise #general for me every evening'. "
+                         "The summary covers the last 24 hours and is sent to the owner's DMs unless post_in names a channel."),
+            parameters=types.Schema(type=obj, properties={
+                "channel": types.Schema(type=string, description="The channel to read: #mention, ID or name"),
+                "hour": types.Schema(type=integer, description="Hour of day, 0 to 23, Tokyo time (default 21)"),
+                "post_in": types.Schema(type=string, description="A channel to post the digest in; leave empty for the owner's DMs"),
+            }, required=["channel"])),
+        types.FunctionDeclaration(name="list_digests", description="The channels that get a daily digest."),
+        types.FunctionDeclaration(
+            name="remove_digest", description="Stop the daily digest for a channel, or 'all'.",
+            parameters=types.Schema(type=obj, properties={"channel": types.Schema(type=string)}, required=["channel"])),
+        types.FunctionDeclaration(
+            name="send_digest_now",
+            description=("Summarise the last 24 hours of a channel right now and post it (the same as /digest now). Use it for 'what happened in #general today'. "
+                         "The summary card follows your reply, so don't repeat it."),
+            parameters=types.Schema(type=obj, properties={"channel": types.Schema(type=string, description="#mention, ID or name; empty for the channel you are talking in")})),
     ]
 
 
