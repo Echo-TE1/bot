@@ -1502,6 +1502,39 @@ async def start_web():
     return runner
 
 
+async def keepalive():
+    """Keep the Render free plan from putting the service to sleep (which takes the bot offline too).
+
+    Render stops a free web service after about 15 minutes without a request from outside. Every 4 minutes this asks for our own public
+    address (RENDER_EXTERNAL_URL, which Render sets itself; KEEPALIVE_URL overrides it), and that request arrives through Render's proxy like any
+    visitor's, so it counts. KEEPALIVE=false turns it off. A failed ping is only logged; it never stops the bot.
+    """
+    if (os.getenv("KEEPALIVE") or "true").strip().lower() in ("0", "false", "no", "off"):
+        return
+    base = (os.getenv("KEEPALIVE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if not base.startswith("http"):
+        log.info("Keep-alive is off: no RENDER_EXTERNAL_URL (not running on Render)")
+        return
+    interval = env_number("KEEPALIVE_SECONDS", 240, float, 30)
+    log.info("Keep-alive: asking %s/health every %d s so Render doesn't put the bot to sleep", base, interval)
+    failing = False
+    await asyncio.sleep(60)
+    async with ClientSession(timeout=ClientTimeout(total=15)) as session:
+        while True:
+            try:
+                async with session.get(base + "/health") as response:
+                    if response.status >= 500 and not failing:
+                        log.warning("Keep-alive ping got HTTP %s", response.status)
+                    failing = response.status >= 500
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if not failing:
+                    log.warning("Keep-alive ping failed (%s); will keep trying quietly", type(exc).__name__)
+                failing = True
+            await asyncio.sleep(interval)
+
+
 # --- Startup -------------------------------------------------------------------
 
 async def prepare_database():
@@ -1521,6 +1554,7 @@ async def main():
     global supervisor
     log.info("Starting instance %s", INSTANCE_ID)
     runner = await start_web()  # 1. health server first, so Render and the cron ping see 200 immediately
+    ping = asyncio.create_task(keepalive())
     try:
         await prepare_database()  # 2. MongoDB
         clear = (os.getenv("CLEAR_SAVED_COOLDOWN") or "").strip().lower() in ("1", "true", "yes", "on")
@@ -1543,6 +1577,7 @@ async def main():
         await guard.record_fatal(exc)
         raise
     finally:
+        ping.cancel()
         await runner.cleanup()
         await db.client.close()
 
