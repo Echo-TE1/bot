@@ -23,6 +23,7 @@ from pymongo.errors import DuplicateKeyError
 import seasons
 import chat_actions
 import serveractions
+from walle import auditcard
 import logrelay
 import servers as server_commands
 from crashguard import CrashGuard, env_flag, env_number
@@ -1065,13 +1066,45 @@ async def chat_actions_handler(message: discord.Message) -> bool:
 walle.action_handler = chat_actions_handler
 
 
+_audit_note_at: dict[int, float] = {}
+
+
+async def send_audit_proof(message, tool: str, since: datetime):
+    """After a server action: read the audit log entry Discord recorded for it and post a picture of it. Never raises."""
+    try:
+        try:
+            guild = serveractions.guild_for(bot, message, walle.config.home_channel_id)
+        except serveractions.Refusal:
+            return
+        none = discord.AllowedMentions.none()
+        try:
+            entries = await auditcard.collect(guild, bot.user, tool, since)
+        except auditcard.NoAccess:
+            if time.monotonic() - _audit_note_at.get(guild.id, -1e9) > 3600:       # say it once an hour per server, not after every action
+                _audit_note_at[guild.id] = time.monotonic()
+                await message.channel.send("I can't read this server's audit log, so I can't show proof of what I did. Give my role the **View Audit Log** permission and I will.",
+                                           allowed_mentions=none)
+            return
+        if not entries:
+            await message.channel.send("No audit log entry showed up for that, so I can't confirm it.", allowed_mentions=none)
+            return
+        picture = await asyncio.to_thread(auditcard.render, entries, guild.name)
+        await message.channel.send("Confirmed in the audit log:", file=discord.File(io.BytesIO(picture), "audit-log.png"), allowed_mentions=none)
+    except Exception as exc:
+        log.warning("Could not post the audit log proof (%s)", type(exc).__name__, exc_info=True)
+
+
 async def walle_tool(message: discord.Message, name: str, args: dict, images: list) -> dict:
     """Runs a tool the AI asked for. Only reached for the owner's DMs / home-channel messages."""
     if not await chat_allowed(message):
         return {"ok": False, "summary": "Not allowed."}
     if name in walle_tools.SERVER_TOOLS:
         keep = frozenset(i for i in (walle.config.home_channel_id, walle.config.voice_channel_id) if i)
-        return await serveractions.run(name, args, message, bot, ALLOWED, walle.config.home_channel_id, keep)
+        since = datetime.now(timezone.utc) - timedelta(seconds=20)     # audit log times come from Discord's clock, so leave some slack
+        result = await serveractions.run(name, args, message, bot, ALLOWED, walle.config.home_channel_id, keep)
+        if result.get("ok") and walle.config.audit_card and name in auditcard.TOOL_ACTIONS:
+            walle.after_reply(message.id, lambda: send_audit_proof(message, name, since))      # posted right after July's reply
+        return result
     if message.guild is not None and not walle.is_home(message.channel.id):
         return {"ok": False, "summary": "Uploads and asset cards only work in DMs and the private home channel."}
     if name == "upload_asset":

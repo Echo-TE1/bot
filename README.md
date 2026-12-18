@@ -292,3 +292,7 @@ Roblox's API can't switch on Open Use, so `/pending` lists the approved assets y
 ### Mascot
 
 July writes in plain, correct English. Short replies never get bullet dots: dashes are only kept for real lists of 3 or more.
+
+### Proof pictures for server actions
+
+After July changes something in a server (creates, edits, moves or deletes a channel, kicks, bans, unbans, mutes, changes roles or nicknames, makes an invite, purges messages) he reads the entry Discord wrote in the server's audit log and posts a picture of it right after his reply. It is drawn from the real log entry, not a screenshot of Discord, so it only appears when the change actually happened. His role needs **View Audit Log**; without it he says so once an hour per server. Set `WALLE_AUDIT_CARD=false` to turn it off.

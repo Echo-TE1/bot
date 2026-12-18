@@ -64,6 +64,7 @@ class WallEConfig:
     history_turns: int          # conversation turns remembered for replies
     home_channel_id: int        # server channel where July reads the owner's messages without a ping (0 = off)
     chat_in_servers: bool       # answer the owner's @mentions / replies in servers
+    audit_card: bool            # after a server action, post a picture of the matching audit log entry as proof
     message_content: bool       # privileged intent; read server replies sent without a ping
     max_reply_chars: int        # hard cap on short AI lines (status, greetings, mood)
     chat_reply_chars: int       # hard cap on answers in a real conversation
@@ -106,6 +107,7 @@ class WallEConfig:
             history_turns=max(1, _int("WALLE_HISTORY_TURNS", 20)),
             home_channel_id=_int("WALLE_HOME_CHANNEL_ID", 1580052122949390357),
             chat_in_servers=_bool("WALLE_CHAT_IN_SERVERS", True),
+            audit_card=_bool("WALLE_AUDIT_CARD", True),
             message_content=_bool("WALLE_MESSAGE_CONTENT", False),
             max_reply_chars=min(max(int(_num("WALLE_MAX_REPLY_CHARS", 400)), 50), 1900),
             chat_reply_chars=min(max(int(_num("WALLE_CHAT_REPLY_CHARS", 1500)), 200), 1900),
