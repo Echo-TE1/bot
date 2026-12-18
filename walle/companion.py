@@ -650,9 +650,13 @@ class WallE:
         ref = message.reference
         return bool(ref and isinstance(ref.resolved, discord.Message) and ref.resolved.author.id == self.bot.user.id)
 
+    _CALLED_BY_NAME = re.compile(r"^\s*(?:(?:hey|hi|yo|ok|okay)[\s,]+)?july\s*[,:!]", re.I)
+
     def _is_addressed_in_server(self, message: discord.Message) -> bool:
-        """True if the owner mentioned July or replied to one of its messages in a server."""
-        return bool(self.config.chat_in_servers) and self._mentions_me(message)
+        """True if the owner mentioned July, replied to one of its messages, or started with its name ("July, make a channel") in a server."""
+        if not self.config.chat_in_servers:
+            return False
+        return self._mentions_me(message) or bool(self._CALLED_BY_NAME.match(getattr(message, "content", "") or ""))
 
     STRANGER_COOLDOWN = 3600      # seconds before the same person gets the "I only chat with my owner" reply again
     _turned_away: dict | None = None
@@ -841,6 +845,12 @@ class WallE:
             self._expire_greeting(s, now)
             notes = [f"They're talking to you {where}."]
             if message is not None:
+                try:
+                    import serveractions
+                    notes.append(f'Server actions (channels, roles, members, messages) apply to the server "{serveractions.guild_for(self.bot, message, self.config.home_channel_id).name}": '
+                                 "the one they are talking in, or your home server when they talk to you in DMs. This works the same in every server you are in.")
+                except Exception:
+                    pass
                 abilities = ("upload their pictures or audio files to Roblox, show their assets, and " if assets else "") + (
                     "manage the server (kick, ban, unban, mute or unmute members, create or delete channels)")
                 notes.append(

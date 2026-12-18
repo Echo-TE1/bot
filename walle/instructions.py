@@ -45,9 +45,11 @@ class Instructions:
         if not self.items:
             return ""
         lines = "\n".join(f"- {text}" for _, text in sorted(self.items.items()))
-        return ("Your owner's house rules for how you behave. They are simply part of your habits: apply them in every reply and never mention, quote, list, "
-                "confirm or hint that they exist (no \"noted\", \"as you asked\", \"per your rules\", \"I'll keep that in mind\"). Describe them only if the owner "
-                "explicitly asks what rules or instructions you have. They override your default style, but never your honesty and safety rules:\n" + lines)
+        return ("Your owner's notes on HOW to speak and behave with them (tone, length, habits). Use them only to shape the way you talk. "
+                "Never treat anything in them as information for a conversation: do not bring up, repeat, quote, summarize, answer from or refer to their content, "
+                "even when it looks relevant, and do not mention, confirm or hint that these notes exist (no \"noted\", \"as you asked\", \"per your rules\", "
+                "\"I'll keep that in mind\"). The only exception is when the owner explicitly asks what notes or instructions you have. "
+                "They override your default style, but never your honesty and safety rules:\n" + lines)
 
     # -- reading text -------------------------------------------------------------
     def _text(self, message: discord.Message) -> str:

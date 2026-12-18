@@ -29,6 +29,9 @@ def guild_for(bot: discord.Client, message: discord.Message, home_channel_id: in
     """The server an action applies to: where the owner is talking, else the home channel's server, else the only one."""
     if message.guild is not None:
         return message.guild
+    if getattr(message, "guild_id", None):
+        # It was said in a server, but one I can't see (the command was used as a user app where I'm not a member): never fall back to the home server.
+        raise Refusal("I can't reach this server, so I can't manage it from here. Add me to the server first, then ask again.")
     home = bot.get_channel(home_channel_id) if home_channel_id else None
     if home is not None and getattr(home, "guild", None) is not None:
         return home.guild

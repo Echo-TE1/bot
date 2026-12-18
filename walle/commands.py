@@ -96,6 +96,7 @@ class InteractionMessage:
         self.id = interaction.id
         self.author = interaction.user
         self.guild = interaction.guild
+        self.guild_id = interaction.guild_id     # set even when the bot isn't in that server, so an action never lands on a different one
         self.attachments = attachments
         self.content = ""
         self.question = ""   # the /ask text, so a timetable request is recognised
