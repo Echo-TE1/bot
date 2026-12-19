@@ -1,5 +1,7 @@
 """July slash commands: /ask, /mood, /status, /time, /lookup and more."""
 
+import asyncio
+import logging
 import re
 import time
 import typing
@@ -15,6 +17,7 @@ from .companion import human_duration
 from .config import OWNER_TZ
 from .countdowns import target_day
 
+log = logging.getLogger("walle.commands")
 WALLE_COLOR = 0x49365B
 FOOTER = "July"
 STARTED = time.time()
@@ -316,6 +319,87 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
                 await i.followup.send(embed=card("🌱 Digest", reason), ephemeral=True)
             else:
                 await i.followup.send(embed=embed, ephemeral=True)
+
+    spam = {"running": False, "last": 0.0}   # one run at a time, and a pause between runs
+
+    @tree.command(name="spamtest", description="Reply to one of your messages 50 times, to test an anti-spam bot")
+    @everywhere
+    @app_commands.describe(message="The message to reply to: its link or ID (default: your latest message in this channel)",
+                           identical="Send the same text every time (to test duplicate detection) instead of numbered replies")
+    async def spamtest(i: discord.Interaction, message: str | None = None, identical: bool = False):
+        if not await authorized(i):
+            return
+        count, cooldown = 50, 60
+        if spam["running"]:
+            await i.followup.send(embed=card("Already running", "A test is still sending. Wait for it to finish."), ephemeral=True)
+            return
+        wait = spam["last"] + cooldown - time.time()
+        if wait > 0:
+            await i.followup.send(embed=card("Easy", f"Wait {int(wait) + 1} more seconds before another run."), ephemeral=True)
+            return
+        if i.guild is None and i.guild_id:
+            await i.followup.send(embed=card("I'm not in this server", "I can only reply where I'm a member. Add me to the server, or use this in one I'm in."), ephemeral=True)
+            return
+        channel = i.channel
+        wanted = (message or "").strip()
+        link = re.search(r"channels/(?:\d+|@me)/(\d+)/(\d+)", wanted)
+        if link:                       # a link can point at another channel
+            channel = walle.bot.get_channel(int(link.group(1))) or channel
+            wanted = link.group(2)
+        if channel is None or not hasattr(channel, "send"):
+            await i.followup.send(embed=card("Can't post here", "I can't send messages in this place."), ephemeral=True)
+            return
+        guild = getattr(channel, "guild", None)
+        if guild is not None and guild.me is not None:
+            perms = channel.permissions_for(guild.me)
+            missing = [n for n, ok in (("Send Messages", perms.send_messages), ("Read Message History", perms.read_message_history)) if not ok]
+            if missing:
+                await i.followup.send(embed=card("Missing permission", f"I need {' and '.join(missing)} in #{channel.name}."), ephemeral=True)
+                return
+        try:
+            if wanted.isdigit():
+                source = await channel.fetch_message(int(wanted))
+            elif wanted:
+                await i.followup.send(embed=card("Which message?", "Give a message link or its ID (digits only)."), ephemeral=True)
+                return
+            else:
+                source = None
+                async for found in channel.history(limit=50):
+                    if found.author.id == i.user.id:
+                        source = found
+                        break
+                if source is None:
+                    await i.followup.send(embed=card("No message found", "I couldn't find a recent message from you here. Send one first, or give a message link."), ephemeral=True)
+                    return
+        except discord.NotFound:
+            await i.followup.send(embed=card("Message not found", "I couldn't find that message in that channel."), ephemeral=True)
+            return
+        except discord.HTTPException as exc:
+            await i.followup.send(embed=card("Couldn't read the message", f"Discord refused ({exc.status})."), ephemeral=True)
+            return
+        spam["running"] = True
+        sent, problem, started = 0, "", time.monotonic()
+        log.info("spamtest: %s asked for %d replies in channel %s", i.user.id, count, getattr(channel, "id", "?"))
+        try:
+            for number in range(1, count + 1):
+                text = "Anti-spam test" if identical else f"Anti-spam test {number}/{count}"
+                try:
+                    # Discord's own rate limits apply: the library waits when it is told to slow down, so this takes about a minute.
+                    await channel.send(text, reference=source.to_reference(fail_if_not_exists=False), mention_author=False,
+                                       allowed_mentions=discord.AllowedMentions.none())
+                    sent += 1
+                except discord.Forbidden:
+                    problem = "I lost permission to post here (an anti-spam bot may have muted or restricted me)."
+                    break
+                except discord.HTTPException as exc:
+                    problem = f"Discord stopped me ({exc.status})."
+                    break
+        finally:
+            spam["running"] = False
+            spam["last"] = time.time()
+        seconds = time.monotonic() - started
+        body = f"Sent {sent} of {count} replies in {seconds:.0f} seconds." + (f"\n{problem}" if problem else "")
+        await i.followup.send(embed=card("🌱 Spam test" + (" finished" if not problem else " stopped"), body), ephemeral=True)
 
     @tree.command(name="briefing", description="Post the morning briefing now")
     @everywhere

@@ -307,3 +307,7 @@ After July changes something in a server (creates, edits, moves or deletes a cha
 
 `/digest add channel:#general` (or "summarise #general for me every evening") posts a short summary of the last 24 hours of that channel every day, in your DMs or in `post_in`, at `hour` Tokyo time (default 21:00). The card has a summary, highlights, what was decided and open questions. `/digest now`, `/digest list` and `/digest remove` work too, and asking "what happened in #general today?" posts one at once. Up to 5 channels; a day with no messages posts nothing; bots' messages are skipped. Each digest is claimed in the database before it's sent, so it can't go out twice, and one that was missed while the bot slept goes out within 3 hours. July needs View Channel and Read Message History there, and the Message Content intent.
 
+### /spamtest
+
+`/spamtest` replies to one of your messages 50 times ("Anti-spam test 1/50" ... "50/50"), for testing another bot's anti-spam. Leave `message` empty to use your latest message in the channel, or give a message link or ID; `identical:true` sends the same text every time to test duplicate detection. It's locked to the two operators, runs one test at a time with a minute between runs, sends no pings, and stops with a clear message if July loses permission (for example when the bot under test restricts him). Discord's own rate limits still apply, so 50 replies take about a minute. It is a slash command only, not something July does from chat.
+
