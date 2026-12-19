@@ -308,6 +308,14 @@ class WallE:
         self.gate.register()   # new members, new channels and the passcode button
 
         @bot.event
+        async def on_member_join(member: discord.Member):
+            await self._safely(self.gate.join(member))
+
+        @bot.event
+        async def on_guild_channel_create(channel: discord.abc.GuildChannel):
+            await self._safely(self.gate.channel_created(channel))
+
+        @bot.event
         async def on_raw_typing(payload: discord.RawTypingEvent):
             if payload.user_id != self.owner_id:
                 return
@@ -400,6 +408,7 @@ class WallE:
         if not self.enabled:
             return
         await self.start()
+        self._gate_task = asyncio.create_task(self._safely(self.gate.on_ready()))   # channels made while offline get the gate too
         if self.config.presence_enabled:
             await self._sync_presence()
         if self.mood:

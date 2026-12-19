@@ -112,14 +112,13 @@ class Gate:
             log.warning("Could not load the passcode gates (%s)", type(exc).__name__)
 
     def register(self):
+        """Make the passcode button work. July's bot is a plain discord.Client, which has no add_listener, so the member and channel events are
+        hooked up by the companion (on_member_join and on_guild_channel_create call join() and channel_created() below)."""
         if self._registered:
             return
         self._registered = True
         GateButton.gate = self
         self.bot.add_dynamic_items(GateButton)
-        self.bot.add_listener(self._on_join, "on_member_join")
-        self.bot.add_listener(self._on_channel_create, "on_guild_channel_create")
-        self.bot.add_listener(self._on_ready, "on_ready")
 
     # --- setting it up ----------------------------------------------------------------
 
@@ -218,13 +217,14 @@ class Gate:
                 failed += 1
         return ok, failed
 
-    async def _on_channel_create(self, channel: discord.abc.GuildChannel):
+    async def channel_created(self, channel: discord.abc.GuildChannel):
         item = self.items.get(channel.guild.id)
         role = channel.guild.get_role(item["role_id"]) if item else None
         if role is not None:
             await self._cover(channel, role, item.get("landing_id", 0))
 
-    async def _on_ready(self):
+    async def on_ready(self):
+        """After (re)connecting: cover channels made while the bot was offline."""
         for guild_id in list(self.items):
             guild = self.bot.get_guild(guild_id)
             if guild is not None:
@@ -262,7 +262,7 @@ class Gate:
 
     # --- members ----------------------------------------------------------------------
 
-    async def _on_join(self, member: discord.Member):
+    async def join(self, member: discord.Member):
         item = self.items.get(member.guild.id)
         if not item or member.bot or member.guild_permissions.administrator:
             return
