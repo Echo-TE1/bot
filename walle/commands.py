@@ -16,6 +16,7 @@ from . import lines, userlookup
 from .companion import human_duration
 from .config import OWNER_TZ
 from .countdowns import target_day
+from .gate import SetBox
 
 log = logging.getLogger("walle.commands")
 WALLE_COLOR = 0x49365B
@@ -320,86 +321,168 @@ def setup(tree: app_commands.CommandTree, walle, *, authorized, everywhere, allo
             else:
                 await i.followup.send(embed=embed, ephemeral=True)
 
+    # --- /gate: passcode lock for a server ------------------------------------------------
+
+    gate = app_commands.Group(
+        name="gate", description="Passcode lock: new members see nothing until they enter it",
+        allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=False, private_channel=False),
+        allowed_installs=app_commands.AppInstallationType(guild=True, user=False))
+
+    async def _operator(i: discord.Interaction) -> bool:
+        """Like authorized(), but without deferring, because the passcode boxes must be the first thing the command answers with."""
+        if i.user.id not in allowed:
+            await i.response.send_message(embed=card("Access denied", "July only takes assignments from its operators."), ephemeral=True)
+            return False
+        if not walle.enabled or i.guild is None:
+            await i.response.send_message(embed=card("Not available", "The gate works in a server, and July's brain has to be connected."), ephemeral=True)
+            return False
+        return True
+
+    async def _gate_guard(i: discord.Interaction) -> bool:
+        if not await authorized(i):
+            return False
+        if not walle.enabled or i.guild is None:
+            await i.followup.send(embed=card("Not available", "The gate works in a server, and July's brain has to be connected."), ephemeral=True)
+            return False
+        return True
+
+    @gate.command(name="setup", description="Turn the gate on in this server (you'll be asked for the passcode)")
+    @app_commands.describe(landing="A channel locked members can see (read only) with the button, in case their DMs are closed")
+    async def gate_setup(i: discord.Interaction, landing: discord.TextChannel | None = None):
+        if not await _operator(i):
+            return
+        guild = i.guild
+
+        async def done(i2: discord.Interaction, code: str):
+            ok, text = await walle.gate.setup(guild, code, landing)
+            await i2.followup.send(embed=card("🔒 Gate on" if ok else "Couldn't turn the gate on", text), ephemeral=True)
+
+        await i.response.send_modal(SetBox("Choose the passcode", done))
+
+    @gate.command(name="passcode", description="Change the passcode")
+    async def gate_passcode(i: discord.Interaction):
+        if not await _operator(i):
+            return
+        guild = i.guild
+
+        async def done(i2: discord.Interaction, code: str):
+            ok, text = await walle.gate.set_passcode(guild, code)
+            await i2.followup.send(embed=card("🔒 Passcode" if ok else "Couldn't change it", text), ephemeral=True)
+
+        await i.response.send_modal(SetBox("Choose the new passcode", done))
+
+    @gate.command(name="off", description="Turn the gate off and let everybody in")
+    async def gate_off(i: discord.Interaction):
+        if await _gate_guard(i):
+            await i.followup.send(embed=card("🔓 Gate", await walle.gate.teardown(i.guild)), ephemeral=True)
+
+    @gate.command(name="status", description="Is the gate on, and how many channels it hides")
+    async def gate_status(i: discord.Interaction):
+        if await _gate_guard(i):
+            await i.followup.send(embed=card("🔒 Gate", walle.gate.status(i.guild)), ephemeral=True)
+
+    @gate.command(name="lock", description="Put one member behind the gate (to try it out)")
+    @app_commands.describe(member="Who to lock. Owners and administrators see every channel anyway, so use a normal member.")
+    async def gate_lock(i: discord.Interaction, member: discord.Member):
+        if await _gate_guard(i):
+            ok, text = await walle.gate.lock(i.guild, member)
+            await i.followup.send(embed=card("🔒 Gate" if ok else "Couldn't lock them", text), ephemeral=True)
+
+    @gate.command(name="unlock", description="Let one member through without the passcode")
+    async def gate_unlock(i: discord.Interaction, member: discord.Member):
+        if await _gate_guard(i):
+            ok, text = await walle.gate.unlock(i.guild, member)
+            await i.followup.send(embed=card("🔓 Gate" if ok else "Couldn't unlock them", text), ephemeral=True)
+
+    @gate.command(name="repair", description="Hide any channels the gate missed (for example ones made while I was offline)")
+    async def gate_repair(i: discord.Interaction):
+        if await _gate_guard(i):
+            covered, failed = await walle.gate.repair(i.guild)
+            body = "The gate isn't on in this server." if not covered and not failed else f"{covered} channel(s) are covered" + (f", {failed} couldn't be changed (check my permissions)." if failed else ".")
+            await i.followup.send(embed=card("🔒 Gate", body), ephemeral=True)
+
+    tree.add_command(gate)
+
     spam = {"running": False, "last": 0.0}   # one run at a time, and a pause between runs
 
-    @tree.command(name="spamtest", description="Reply to one of your messages 50 times, to test an anti-spam bot")
+    @tree.command(name="spamtest", description="Reply to this command 50 times, to test an anti-spam bot")
     @everywhere
-    @app_commands.describe(message="The message to reply to: its link or ID (default: your latest message in this channel)",
-                           identical="Send the same text every time (to test duplicate detection) instead of numbered replies")
-    async def spamtest(i: discord.Interaction, message: str | None = None, identical: bool = False):
-        if not await authorized(i):
+    @app_commands.describe(identical="Send the same text every time (to test duplicate detection) instead of numbered replies")
+    async def spamtest(i: discord.Interaction, identical: bool = False):
+        """The command's own message ("you used /spamtest") is what gets replied to.
+
+        Where July is a member (a server she's in, or a DM with her) the replies are real replies sent as the bot. Where she is only a user-installed
+        app (a server she isn't in, or a DM with someone else) Discord lets an app send just 5 follow-up messages per command, so that's all it can do.
+        """
+        if i.user.id not in allowed:
+            await i.response.send_message(embed=card("Access denied", "July only takes assignments from its operators."), ephemeral=True)
             return
-        count, cooldown = 50, 60
+        cooldown = 60
         if spam["running"]:
-            await i.followup.send(embed=card("Already running", "A test is still sending. Wait for it to finish."), ephemeral=True)
+            await i.response.send_message(embed=card("Already running", "A test is still sending. Wait for it to finish."), ephemeral=True)
             return
         wait = spam["last"] + cooldown - time.time()
         if wait > 0:
-            await i.followup.send(embed=card("Easy", f"Wait {int(wait) + 1} more seconds before another run."), ephemeral=True)
+            await i.response.send_message(embed=card("Easy", f"Wait {int(wait) + 1} more seconds before another run."), ephemeral=True)
             return
-        if i.guild is None and i.guild_id:
-            await i.followup.send(embed=card("I'm not in this server", "I can only reply where I'm a member. Add me to the server, or use this in one I'm in."), ephemeral=True)
-            return
-        channel = i.channel
-        wanted = (message or "").strip()
-        link = re.search(r"channels/(?:\d+|@me)/(\d+)/(\d+)", wanted)
-        if link:                       # a link can point at another channel
-            channel = walle.bot.get_channel(int(link.group(1))) or channel
-            wanted = link.group(2)
-        if channel is None or not hasattr(channel, "send"):
-            await i.followup.send(embed=card("Can't post here", "I can't send messages in this place."), ephemeral=True)
-            return
-        guild = getattr(channel, "guild", None)
-        if guild is not None and guild.me is not None:
-            perms = channel.permissions_for(guild.me)
-            missing = [n for n, ok in (("Send Messages", perms.send_messages), ("Read Message History", perms.read_message_history)) if not ok]
-            if missing:
-                await i.followup.send(embed=card("Missing permission", f"I need {' and '.join(missing)} in #{channel.name}."), ephemeral=True)
-                return
-        try:
-            if wanted.isdigit():
-                source = await channel.fetch_message(int(wanted))
-            elif wanted:
-                await i.followup.send(embed=card("Which message?", "Give a message link or its ID (digits only)."), ephemeral=True)
-                return
-            else:
-                source = None
-                async for found in channel.history(limit=50):
-                    if found.author.id == i.user.id:
-                        source = found
-                        break
-                if source is None:
-                    await i.followup.send(embed=card("No message found", "I couldn't find a recent message from you here. Send one first, or give a message link."), ephemeral=True)
-                    return
-        except discord.NotFound:
-            await i.followup.send(embed=card("Message not found", "I couldn't find that message in that channel."), ephemeral=True)
-            return
-        except discord.HTTPException as exc:
-            await i.followup.send(embed=card("Couldn't read the message", f"Discord refused ({exc.status})."), ephemeral=True)
-            return
+        context = getattr(i, "context", None)
+        installed = i.guild is not None or bool(context is not None and getattr(context, "dm_channel", False))   # July is a member here
+        total = 50 if installed else 5
         spam["running"] = True
-        sent, problem, started = 0, "", time.monotonic()
-        log.info("spamtest: %s asked for %d replies in channel %s", i.user.id, count, getattr(channel, "id", "?"))
+        sent, notes, started = 0, [], time.monotonic()
         try:
-            for number in range(1, count + 1):
-                text = "Anti-spam test" if identical else f"Anti-spam test {number}/{count}"
+            await i.response.send_message("Anti-spam test")      # public: this is the message that gets replied to
+            prompt = await i.original_response()
+            channel = i.channel
+            direct = installed and channel is not None and hasattr(channel, "send")
+            guild = getattr(channel, "guild", None)
+            if direct and guild is not None and guild.me is not None:
+                perms = channel.permissions_for(guild.me)
+                if not (perms.send_messages and perms.read_message_history):
+                    direct = False
+                    notes.append("I can't post in this channel myself, so these went out as follow-ups of the command instead of real replies.")
+            reference = discord.MessageReference(message_id=prompt.id, channel_id=getattr(channel, "id", i.channel_id), guild_id=i.guild_id, fail_if_not_exists=False)
+            log.info("spamtest: %s, %d messages, %s", i.user.id, total, "replies" if direct else "followups")
+            for number in range(1, total + 1):
+                text = "Anti-spam test" if identical else f"Anti-spam test {number}/{total}"
                 try:
-                    # Discord's own rate limits apply: the library waits when it is told to slow down, so this takes about a minute.
-                    await channel.send(text, reference=source.to_reference(fail_if_not_exists=False), mention_author=False,
-                                       allowed_mentions=discord.AllowedMentions.none())
+                    # Discord's own rate limits apply: the library waits when it is told to slow down, so 50 take about a minute.
+                    if direct:
+                        await channel.send(text, reference=reference, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                    else:
+                        await i.followup.send(text, allowed_mentions=discord.AllowedMentions.none())
                     sent += 1
                 except discord.Forbidden:
-                    problem = "I lost permission to post here (an anti-spam bot may have muted or restricted me)."
+                    if direct and sent == 0:
+                        direct = False          # not allowed to post as the bot here: use the command's follow-ups instead
+                        notes.append("I couldn't post as myself here, so these went out as follow-ups of the command instead of real replies.")
+                        try:
+                            await i.followup.send(f"Anti-spam test {number}/{total}" if not identical else "Anti-spam test", allowed_mentions=discord.AllowedMentions.none())
+                            sent += 1
+                            continue
+                        except discord.HTTPException as exc:
+                            notes.append(f"Discord stopped me ({exc.status}).")
+                            break
+                    notes.append("I lost permission to post (an anti-spam bot may have muted or restricted me).")
                     break
                 except discord.HTTPException as exc:
-                    problem = f"Discord stopped me ({exc.status})."
+                    notes.append(f"Discord stopped me ({exc.status}).")
                     break
+        except discord.HTTPException as exc:
+            notes.append(f"Discord refused to start the test ({exc.status}).")
         finally:
             spam["running"] = False
             spam["last"] = time.time()
-        seconds = time.monotonic() - started
-        body = f"Sent {sent} of {count} replies in {seconds:.0f} seconds." + (f"\n{problem}" if problem else "")
-        await i.followup.send(embed=card("🌱 Spam test" + (" finished" if not problem else " stopped"), body), ephemeral=True)
+        if not installed:
+            notes.append("I'm only installed as your app here, not in this server, so Discord allows 5 follow-ups per command. Run it again for more, or add me to the server for all 50.")
+        summary = f"Sent {sent} of {total} in {time.monotonic() - started:.0f} seconds." + "".join(f"\n{n}" for n in notes)
+        try:
+            if installed:
+                await i.followup.send(embed=card("🌱 Spam test", summary), ephemeral=True)
+            else:
+                await i.edit_original_response(content=f"Anti-spam test\n-# {summary.replace(chr(10), ' ')}")   # follow-ups are used up, so the note goes on the command's own message
+        except discord.HTTPException:
+            log.warning("spamtest: could not post the summary", exc_info=True)
 
     @tree.command(name="briefing", description="Post the morning briefing now")
     @everywhere

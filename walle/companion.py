@@ -31,6 +31,7 @@ from .countdowns import Countdowns, phrase as countdown_phrase, target_day
 from . import digest as digestlib
 from . import files as filelib
 from .digest import Digests
+from .gate import Gate
 from .study import Study, TEXT_SCHEMA
 from .memory import Memory
 from .scheduled import Scheduled
@@ -229,6 +230,7 @@ class WallE:
         self.countdowns = Countdowns(db.walle_countdowns)
         self.study = Study(db.walle_study_notes, db.walle_study_quiz)
         self.digests = Digests(db.walle_digests)
+        self.gate = Gate(bot, db.walle_gates)
         self._digest_task: asyncio.Task | None = None
         self._recent_files: list[tuple[float, discord.Attachment]] = []
         self._files_for: dict[int, list[dict]] = {}
@@ -303,6 +305,7 @@ class WallE:
             log.info("July disabled (set GEMINI_API_KEY and WALLE_ENABLED=true to enable)")
             return
         bot = self.bot
+        self.gate.register()   # new members, new channels and the passcode button
 
         @bot.event
         async def on_raw_typing(payload: discord.RawTypingEvent):
@@ -389,6 +392,7 @@ class WallE:
             await self.countdowns.load()
             await self.study.load()
             await self.digests.load()
+            await self.gate.load()
             self._loaded = True
 
     async def on_ready(self):
